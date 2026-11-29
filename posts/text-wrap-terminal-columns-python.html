@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>len() Says 3, Your Terminal Draws 6: Wrapping Text in Columns, Not Characters</title>
+<meta name="description" content="A dependency-free Python module that measures and cuts text in terminal columns: ANSI-aware wrapping, wide-character-safe truncation, 134 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/text-wrap-terminal-columns-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="len() Says 3, Your Terminal Draws 6: Wrapping Text in Columns, Not Characters">
+<meta property="og:description" content="len() counts code points, a terminal counts columns. A standard-library Python module for display width, ANSI-safe wrapping and wide-character-safe truncation.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/text-wrap-terminal-columns-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/text-wrap-terminal-columns-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1770">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/text-wrap, showing a table comparing len() with terminal columns for ASCII, CJK, a combining accent, an emoji and ANSI colour, two 40-column boxes drawn with wrapped and indented text, a long URL with word breaking on and off, the three truncation positions, a wide character truncated to one glyph plus an ellipsis, coloured text wrapped across two lines with the escape codes re-opened on each, and four rejected inputs with their error messages">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-11-29">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "len() Says 3, Your Terminal Draws 6: Wrapping Text in Columns, Not Characters",
+  "description": "A dependency-free Python module that measures and cuts text in terminal columns: ANSI-aware wrapping, wide-character-safe truncation, 134 passing tests.",
+  "datePublished": "2026-11-29",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/text-wrap-terminal-columns-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>len() Says 3, Your Terminal Draws 6: Wrapping Text in Columns, Not Characters</h1>
+    <p class="meta"><time datetime="2026-11-29">29 November 2026</time> · Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/text-wrap-terminal-columns-python-demo.png" width="676" height="885" loading="eager"
+           alt="Terminal output of python example.py in python/text-wrap: a table showing len() versus terminal columns for plain ASCII, CJK, a combining accent, an emoji and ANSI colour; two 40-column boxes drawn from wrapped and indented text; a long URL wrapped with break_long_words on and off; end, start and middle truncation of a sentence; a middle-truncated file path; the Japanese string truncated to one glyph plus an ellipsis; coloured text wrapped over two lines with escapes re-opened; fill() output; and four rejected inputs with ValueError and TypeError messages.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/text-wrap</code>. Every frame is 40 columns wide, so a wrong column count shows up immediately as a broken border.</figcaption>
+    </figure>
+
+    <p>Draw a table in a terminal and fill one cell with Japanese. On my machine the right border of that row jumps two characters to the right, every row below it shifts with it, and the box that looked tidy in a screenshot turns into a staircase. Nothing in the code changed. Only the language of the data did.</p>
+
+    <p>The cause is a one-line assumption that almost every CLI makes: that <code>len(text)</code> is how much room <code>text</code> takes on screen. It is not. <code>len()</code> counts code points. A terminal counts <em>columns</em>, and those two numbers disagree the moment a string contains a CJK character, a combining accent, an emoji, or an ANSI colour escape.</p>
+
+    <p>That is the gap <code>text-wrap</code> fills — a module I added to <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> this week, written against the standard library only, with no <code>wcwidth</code> and no reliance on <code>textwrap</code>.</p>
+
+    <h2>The problem: four ways a width calculation lies</h2>
+
+    <p><strong>Wide characters take two columns.</strong> <code>len("日本語")</code> is 3. The terminal draws 6 columns. Wrap a paragraph at 40 with <code>textwrap</code> and every line holding CJK text silently overruns the budget you set.</p>
+
+    <p><strong>Combining marks take none.</strong> <code>"cafe\u0301"</code> is five code points and four columns: the accent stacks on the <code>e</code> instead of advancing the cursor. Padding a column with <code>ljust()</code> makes it a column and a half short.</p>
+
+    <p><strong>Escape sequences take none either.</strong> <code>"\x1b[31mred\x1b[0m"</code> is twelve characters and three columns. Measure it with <code>len()</code> and a red word reserves twelve cells of space, so the next column starts nine cells too late.</p>
+
+    <p><strong>Truncation cuts glyphs in half.</strong> Slice a Japanese string at a character boundary and you can land inside a wide glyph, which some terminals render as a replacement character. Slice styled text and you can drop the reset code, so the colour leaks into everything printed afterwards.</p>
+
+    <p>And wrapping adds one of its own: a coloured word that crosses a line break leaves the style open on the next line, or closed at the end of the first and never re-opened.</p>
+
+    <h2>How it works: measure in columns, cut on whole characters</h2>
+
+    <p>Everything in the module rests on one primitive. <code>_char_width()</code> assigns a column count to a single code point, and <code>_tokenize()</code> walks a string yielding either an escape sequence of width zero or a character with its measured width. <code>display_width()</code> is then a sum:</p>
+
+    <pre><code>def _char_width(char: str) -&gt; int:
+    """Columns taken by one code point (escape sequences excluded)."""
+    if char in _ZERO_WIDTH:
+        return 0
+    codepoint = ord(char)
+    if codepoint &lt; 32 or codepoint == 127:
+        return 0  # control characters do not advance the cursor
+    if unicodedata.combining(char):
+        return 0
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    if unicodedata.east_asian_width(char) in ("W", "F"):
+        return 2
+    return 1
+
+
+def _tokenize(text: str) -&gt; Iterator[Tuple[str, str, int]]:
+    """Yield ``(kind, value, width)`` where kind is ``"esc"`` or ``"ch"``."""
+    position = 0
+    for match in _ANSI_RE.finditer(text):
+        for char in text[position : match.start()]:
+            yield ("ch", char, _char_width(char))
+        yield ("esc", match.group(), 0)
+        position = match.end()
+    for char in text[position:]:
+        yield ("ch", char, _char_width(char))
+
+
+def display_width(text: str) -&gt; int:
+    """Number of terminal columns ``text`` occupies."""
+    if not isinstance(text, str):
+        raise TypeError(f"display_width() needs a str, got {type(text).__name__}")
+    return sum(width for _, _, width in _tokenize(text))</code></pre>
+
+    <p>Because escapes are tokenised rather than stripped, they survive into the output and stay attached to the text they colour. <code>wrap()</code> then packs words greedily against a column budget, and both <code>initial_indent</code> and <code>subsequent_indent</code> count towards that budget rather than being added on top of it — which is what keeps an indented block aligned with the text above it.</p>
+
+    <p>Style handling is where the module earns its keep. SGR parameters are split into atoms, with extended colours kept intact: <code>"1;38;5;196"</code> becomes <code>["1", "38;5;196"]</code>, so a replay never emits a truncated colour specification. A style still open at a line break is re-opened on the next line and closed at the end of every line, which is why colour cannot bleed between lines or into whatever you print next.</p>
+
+    <p><code>truncate()</code> takes the same care in the other direction. It cuts on whole characters, so with four columns of room <code>"日本語テキスト"</code> becomes <code>"日…"</code> — one wide glyph plus the ellipsis, never half a glyph. It offers three positions: <code>end</code>, <code>start</code> and <code>middle</code>, the last being what file paths and long IDs want, because the useful part is usually both ends.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>This week's commit (<code>75c5b51</code>, <em>feat(python): add text-wrap for column-aware wrapping and truncation</em>) adds the module under <code>python/text-wrap/</code>:</p>
+
+    <ul>
+      <li><strong>Four functions, one idea.</strong> <code>display_width()</code>, <code>wrap()</code>, <code>fill()</code> and <code>truncate()</code> — the whole public surface, exported in <code>__all__</code>.</li>
+      <li><strong>ANSI-aware in both directions.</strong> Escape sequences measure zero columns and are replayed correctly across line breaks, including OSC sequences such as hyperlinks.</li>
+      <li><strong>Long words are your choice.</strong> <code>break_long_words=True</code> splits a URL that cannot fit; set it to <code>False</code> and the word overflows its line instead, which is what you want for anything a reader might copy.</li>
+      <li><strong>Errors you can read.</strong> A non-integer or boolean <code>width</code> raises <code>TypeError</code>; a width below 1, an indent as wide as the line, or an unknown <code>position</code> raises <code>ValueError</code> with the offending value in the message.</li>
+      <li><strong>134 passing tests.</strong> They cover column arithmetic across ASCII, CJK, fullwidth Latin, Hangul, combining marks, zero-width characters, control characters, emoji and six kinds of escape sequence, plus greedy packing at the exact-fit boundary, style replay, every truncation position and every documented error path.</li>
+      <li><strong>Known limits, written down.</strong> The README states plainly that width follows Unicode's East Asian Width property and is not grapheme clustering, so a ZWJ emoji sequence measures as the sum of its parts, and tabs measure zero — call <code>str.expandtabs()</code> first if you want them rendered as spaces.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/text-wrap-terminal-columns-python-tests.png" width="676" height="106" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/text-wrap: two progress lines of dots ending in 53 percent and 100 percent, followed by the summary line 134 passed in 0.48s.">
+      <figcaption>The suite as it runs in the repo: <code>python -m pytest -q</code> reporting <code>134 passed</code>.</figcaption>
+    </figure>
+
+    <p>The first table in that output puts all five disagreements in one place: plain ASCII agrees at 5 and 5, CJK reads <code>len=3 columns=6</code>, the combining accent reads <code>len=5 columns=4</code>, the emoji reads <code>len=1 columns=2</code>, and the coloured word reads <code>len=12 columns=3</code>. Both boxes below it are 40 columns wide and stay square, with and without indents. The last section prints what a bad argument actually produces, because a library that fails quietly is worse than one that does not fail at all.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps; none of these exist in the repo yet:</p>
+
+    <ul>
+      <li>Grapheme-aware measurement, so a ZWJ family emoji or an Indic conjunct cluster counts as the single glyph a terminal draws.</li>
+      <li>A terminal-capability probe, so emoji that some terminals draw double-wide can be measured against the terminal actually in use rather than a fixed table.</li>
+      <li>An optional tab-expansion helper, instead of asking every caller to remember <code>str.expandtabs()</code>.</li>
+      <li>A small table renderer built on <code>fill()</code>, since aligned columns are the reason most people reach for a width function in the first place.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Text layout in a terminal is arithmetic on columns, and <code>len()</code> answers a different question. Once measurement is right, wrapping is greedy packing, truncation is a cut on a character boundary, and colour is a state you re-open on every line. Get those four right and borders line up in any language — and the module is standard library only, so there is nothing to install before you try it.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/text-wrap">daily-dev-workspace/python/text-wrap</a>. Clone it, run <code>python example.py</code> to see the boxes draw themselves, then run <code>python -m pytest -q</code> and read the cases — and if your own CLI still misaligns a column of Japanese text, tell me which terminal you are on or open an issue with the string that breaks it.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) — Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">← All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
