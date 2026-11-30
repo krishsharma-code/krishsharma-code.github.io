@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Diff Says You Rewrote the File — You Changed One Word</title>
+<meta name="description" content="A dependency-free JS diff engine: linear-space Myers, word, character and line granularity, exact reconstruction, similarity scores and unified patches.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/text-diff-myers-word-character-line-diffs.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Diff Says You Rewrote the File — You Changed One Word">
+<meta property="og:description" content="A dependency-free JS diff engine: linear-space Myers, word, character and line granularity, exact reconstruction, similarity scores and unified patches.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/text-diff-myers-word-character-line-diffs.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/text-diff-myers-word-character-line-diffs-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="713">
+<meta property="og:image:alt" content="Terminal output of a Node script importing text-diff.js: a word diff marking brown deleted and red inserted with very inserted, a similarity score of 0.8791, and a unified patch for notes.txt with one hunk changing beta to BETA">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-11-30">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Diff Says You Rewrote the File — You Changed One Word",
+  "description": "A dependency-free JS diff engine: linear-space Myers, word, character and line granularity, exact reconstruction, similarity scores and unified patches.",
+  "datePublished": "2026-11-30",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/text-diff-myers-word-character-line-diffs.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Diff Says You Rewrote the File — You Changed One Word</h1>
+    <p class="meta"><time datetime="2026-11-30">30 November 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/text-diff-myers-word-character-line-diffs-demo.png" width="676" height="356" loading="eager"
+           alt="Terminal output of a Node script importing text-diff.js from web-frontend/text-diff: before and after sentences, a word-level diff showing brown deleted and red inserted with very inserted while the surrounding words stay equal, a similarity score of 0.8791, and a unified patch headed by the labels notes.txt with one hunk at 1,3 to 1,3 replacing beta with BETA.">
+      <figcaption>Real output of a Node script importing <code>text-diff.js</code>: word-level operations, the similarity score and a unified patch, all printed by the module in the repository.</figcaption>
+    </figure>
+
+    <p>Change one word in a 200-line file and the diff tool you built yourself tells you the whole file was rewritten. The first line that differs stops matching, so everything after it is a delete followed by an insert. Nothing is broken, exactly — the output is technically true. It is just useless, because a reviewer cannot see the one word that actually moved.</p>
+
+    <p>I hit this while building small review widgets for my own projects. The fix is not a clever loop; it is the right algorithm, and it is worth writing once. So this week I added <code>text-diff</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: a dependency-free diff engine that runs unchanged in the browser and in Node, with no build step.</p>
+
+    <h2>The problem: a diff is a shortest-edit-path question</h2>
+
+    <p>Comparing two strings is the classic sequence alignment problem. Given <code>before</code> and <code>after</code>, you want the <em>shortest</em> list of insertions and deletions that turns one into the other. Every extra operation in that list is noise a human has to read.</p>
+
+    <p>The textbook answer is a longest-common-subsequence table. It is also the reason hand-rolled diff tools fall over. A table needs <code>n × m</code> cells, so a 3,000-line file allocates nine million of them — nine million integers of memory to say "one word changed".</p>
+
+    <p>Three smaller problems sit on top. Granularity: words read well for prose, characters for typos and code, lines for patches, and one engine should not force you to pick. Reconstruction: a diff you cannot rebuild either side from byte for byte is one you cannot trust. Script handling: split Devanagari on characters and <code>नमस्ते</code> shatters into a base letter and detached vowel signs.</p>
+
+    <h2>How it works: bisect the edit graph, keep memory linear</h2>
+
+    <p>The engine is Myers' O(ND) difference algorithm in its linear-space form — the "middle snake" divide-and-conquer variant, not the quadratic table. Instead of filling a matrix, it runs a forward and a reverse greedy search a half-step at a time and stops where they overlap. That overlap is a point on the optimal path; the two halves are then diffed recursively. Memory is <code>O(n + m)</code>, and the two diagonal arrays are <code>Int32Array</code>s, so the cost stays small and flat.</p>
+
+    <p>Everything above that is tokenising. Each tokenizer guarantees that joining its output gives back the original string, which is what makes exact reconstruction possible. The word tokenizer is the one I care about most, and it is a single regular expression:</p>
+
+    <pre><code>export function tokenizeWords(text) {
+  assertString(text, "text");
+  return text.match(/\s+|[\p{L}\p{M}\p{N}_]+|[^\s\p{L}\p{M}\p{N}_]+/gu) ?? [];
+}</code></pre>
+
+    <p>Three alternatives, in order: a run of whitespace, a run of letters, marks, digits or underscore, or a run of anything else. The <code>u</code> flag plus Unicode property escapes is what makes it script-agnostic — Latin, Devanagari, Tamil and emoji all tokenise by their real categories rather than by code unit. Including <code>\p{M}</code> (combining marks) in the word class is the small detail that keeps <code>नमस्ते</code> as one token instead of <code>नमस</code> plus a stray virama plus <code>ते</code>. Punctuation gets its own token, so it moves as a unit and never glues onto a neighbouring word.</p>
+
+    <p>On top of that sit six public functions. <code>diffWords</code>, <code>diffChars</code> and <code>diffLines</code> return arrays of <code>{ type, value }</code> operations, where type is <code>equal</code>, <code>delete</code> or <code>insert</code>. <code>applyChanges</code> rebuilds the new text and <code>revertChanges</code> the old one. <code>similarity</code> reports a character-level Dice score from a real diff rather than a heuristic. <code>unifiedDiff</code> renders a patch with configurable context, correct hunk headers and the <code>\ No newline at end of file</code> marker.</p>
+
+    <p>Two guards keep it honest. A token budget of 40,000 per comparison stops a character-level diff of a huge document from stalling a tab, throwing a <code>RangeError</code> that suggests a coarser granularity instead of hanging. Invalid options fail loudly rather than being coerced.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>The commit — <code>596876f</code>, <em>feat(web-frontend): add text-diff for word, character and line diffs (#49)</em> — lands the module at <code>web-frontend/text-diff/</code> and adds one line to the folder's index. There is no CHANGELOG in this repository; the conventional commit message is the record. What it contains:</p>
+
+    <ul>
+      <li><strong>Three granularities, one engine.</strong> <code>diffWords</code>, <code>diffChars</code> and <code>diffLines</code> share the same bisecting core, so word and line diffs are minimal in exactly the way the character diff is.</li>
+      <li><strong>Exact reconstruction.</strong> <code>applyChanges</code> and <code>revertChanges</code> rebuild either side from the operation list. A property test generates random Unicode strings and checks the round trip.</li>
+      <li><strong>Similarity scoring.</strong> <code>similarity</code> returns 0 to 1 from the same alignment the diff reports, so the number and the highlight never disagree.</li>
+      <li><strong>Real unified patches.</strong> <code>unifiedDiff</code> merges nearby changes into one hunk, splits distant ones apart, honours <code>context: 0</code> and accepts custom labels.</li>
+      <li><strong>34 tests, including property tests.</strong> The suite checks the edit script is minimal against a textbook LCS table, that no two adjacent operations share a type, and that Indic tokenising holds.</li>
+      <li><strong>A demo page that computes in the browser.</strong> Two panes, a granularity selector, a context field and an ignore-case switch; the diff, the score and the patch update as you type.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/text-diff-myers-word-character-line-diffs-tests.png" width="676" height="640" loading="lazy"
+           alt="Terminal showing node --test with the spec reporter in web-frontend/text-diff: 34 passing subtests named for tokenizers, diffWords, applyChanges, diffChars, diffLines, similarity and unifiedDiff, followed by the summary tests 34, suites 0, pass 34, fail 0, cancelled 0, skipped 0, todo 0.">
+      <figcaption>Real output of <code>node --test --test-reporter=spec</code> in <code>web-frontend/text-diff</code> — 34 tests, 34 passing, no failures.</figcaption>
+    </figure>
+
+    <p>The demo output at the top of this post is the module doing its job. The word diff isolates <code>brown</code> becoming <code>red</code> and <code>very</code> arriving, with the untouched text quoted around them. The score of 0.8791 comes from the same alignment, and the patch below it carries a proper hunk header and both labels.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A three-way merge on the same bisecting core, so concurrent edits can be reconciled, not only compared.</li>
+      <li>Optional <code>Intl.Segmenter</code> support, so Indic conjuncts diff as single units.</li>
+      <li>TypeScript declarations generated from the JSDoc already in the source.</li>
+      <li>A virtualised renderer for the demo page, so a 20,000-line comparison stays smooth.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A diff is a shortest path through an edit graph, and the algorithm you pick decides whether the output is readable. Swap the LCS table for the bisecting form and memory drops from <code>n × m</code> to <code>n + m</code>. Tokenise by Unicode category and Devanagari stops breaking.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/text-diff">daily-dev-workspace/web-frontend/text-diff</a>. Clone it, run <code>node --test</code> to watch the 34 cases pass, then open <code>index.html</code> and paste two revisions of your own file into the panes. If you find a case where the edit script is longer than it should be, open an issue — and if you build something with it, I would like to see it. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
