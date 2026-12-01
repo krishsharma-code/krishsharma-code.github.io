@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Status Field Says "refunded" — Your Code Still Ships the Order</title>
+<meta name="description" content="A standard-library Python state machine: guards that refuse an event, ordered hooks, immutable history and a generated Mermaid diagram. 105 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/state-machine-guards-hooks-mermaid-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Status Field Says &quot;refunded&quot; — Your Code Still Ships the Order">
+<meta property="og:description" content="A standard-library Python state machine: guards that refuse an event, ordered hooks, immutable history and a generated Mermaid diagram. 105 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/state-machine-guards-hooks-mermaid-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/state-machine-guards-hooks-mermaid-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="952">
+<meta property="og:image:alt" content="Terminal output of the state-machine demo: an order moving draft to delivered through four transitions, a refund guard refusing a 30-day-old refund, a wildcard cancel edge blocked by its guard, allowed_events, terminal and unreachable state analysis, a duplicate-edge DefinitionError, and the generated Mermaid stateDiagram-v2 block.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-01">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Status Field Says \"refunded\" — Your Code Still Ships the Order",
+  "description": "A standard-library Python state machine: guards that refuse an event, ordered hooks, immutable history and a generated Mermaid diagram. 105 tests.",
+  "datePublished": "2026-12-01",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/state-machine-guards-hooks-mermaid-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Status Field Says &ldquo;refunded&rdquo; &mdash; Your Code Still Ships the Order</h1>
+    <p class="meta"><time datetime="2026-12-01">1 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/state-machine-guards-hooks-mermaid-python-demo.png" width="676" height="476" loading="eager"
+           alt="Terminal output of python example.py in python/state-machine: an order fired from draft through submit, pay, ship and deliver with audit lines for each transition, a refund guard refusing a 30-day-old refund while the state stays delivered, the same refund accepted at 3 days, an event not defined from refunded, a wildcard cancel blocked by its guard, allowed_events returning refund and cancel, empty unreachable_states, terminal states done and failed, a DefinitionError for a duplicate submit edge, and the generated stateDiagram-v2 block.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/state-machine</code> &mdash; guards refusing events, hook order and the generated diagram.</figcaption>
+    </figure>
+
+    <p>An order sits in a column marked <code>refunded</code>. A webhook arrives late, a queue retries, and some branch of code calls <code>ship</code>. Nothing throws. The row now reads <code>shipped</code>, the customer has their money back and a courier has a parcel. The bug is not in the webhook or the queue. It is that a status column is a string, and a string will happily accept any word you give it.</p>
+
+    <p>I have written that branchy status code more than once, and every version drifted the same way: allowed values in a comment, <code>if</code> statements scattered across handlers, and no single place answering the only question that matters &mdash; <em>may this event happen from here?</em> So I added <code>state-machine</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: a deterministic finite state machine in pure standard-library Python, no dependency and no <code>eval</code>.</p>
+
+    <h2>The problem: four things a dict of dicts never carries</h2>
+
+    <p>A nested dict gets you from state to state, and then the real requirements arrive. Refusing a refund after seven days is a predicate, not an edge. Cleanup must run when a state is left and setup when one is entered, in an order you can rely on. No state should be unreachable, and the diagram should still match the code. And two edges handling the same event from the same state is a bug you want at import time, not in production.</p>
+
+    <p>Hand-rolled machines fail on all four, quietly. The predicate ends up inside the handler that should only call <code>fire()</code>, so the state moves even when the guard said no. Hooks run in whatever order the file happens to be written. The diagram in the README was true in March. The duplicate edge is found when a customer gets shipped a refunded order.</p>
+
+    <h2>How it works: declare the edges once, then ask permission</h2>
+
+    <p>The machine is built from transitions. Each edge names a source, an event and a target, and may carry a guard and an action. States are inferred from the edges when you do not list them, and construction validates everything: unknown states, an undeclared initial state, a wildcard with no concrete target, a non-callable guard, a hook for a state that does not exist. All of it raises <code>DefinitionError</code> before <code>fire()</code> is ever called.</p>
+
+    <p>The interesting part is the guard, because a guard has to see the whole attempt without anything having changed yet. It receives a <code>TransitionRecord</code> carrying <code>source</code>, <code>event</code>, <code>target</code> and <code>payload</code>, with <code>index == 0</code> because nothing has been recorded. Here is the pair from the demo, unchanged:</p>
+
+    <pre><code>REFUND_WINDOW_DAYS = 7
+
+
+def refundable(record):
+    """A guard: only a paid order inside the refund window can be refunded."""
+    return record.get("days_since_payment", 10**6) &lt;= REFUND_WINDOW_DAYS
+
+
+def cancellable(record):
+    """A guard on the wildcard edge: an order already finished cannot be cancelled."""
+    return record.source not in ("cancelled", "refunded")</code></pre>
+
+    <p>The second guard is the one I did not expect to need. Cancelling is declared once as a wildcard edge, <code>Transition("*", "cancel", "cancelled", guard=cancellable, action=log)</code>, available from every state. A wildcard is literal, so it also covers its own target: from <code>cancelled</code>, cancelling is a self-transition that records a no-op. Reading <code>record.source</code> turns that into a refusal &mdash; a live order cancels and fires the <code>on_enter</code> hook, a cancelled one is blocked with the state untouched.</p>
+
+    <p>Firing runs five steps in a fixed order: the guard, and nothing changes if it says no; the <code>on_exit</code> hook of the state being left; the state change, with the record appended to history; the transition's <code>action</code>; the <code>on_enter</code> hook of the state being entered. An <code>on_exit</code> that raises stops the transition before it happens &mdash; the useful behaviour for a &ldquo;validate the outgoing order&rdquo; hook. An action or entry hook that raises leaves the new state and an accurate history in place, because the machine reports where it got to rather than pretending nothing happened.</p>
+
+    <p>Two more pieces make it usable. <code>can()</code> runs the guard and changes nothing; <code>allowed_events()</code> returns what is fireable from here under the current payload. <code>to_mermaid()</code> emits a <code>stateDiagram-v2</code> block generated from the same data <code>fire()</code> uses, so the diagram cannot drift. Wildcards expand into one edge per state with no more specific handler, because Mermaid has no &ldquo;from anywhere&rdquo; edge.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit &mdash; <code>1049a75</code>, <em>feat(python): add state-machine with guards, hooks, history and Mermaid export (#50)</em> &mdash; lands the module at <code>python/state-machine/</code> and adds one line to the folder index. There is no CHANGELOG in this repository; the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>Guards that leave no trace.</strong> A guard runs before anything mutates, so a refusal leaves <code>current</code> and <code>history</code> exactly as they were. A guard that raises is not swallowed &mdash; a broken predicate is a bug, not a &ldquo;no&rdquo;.</li>
+      <li><strong>Wildcard edges with specific-wins precedence.</strong> A concrete <code>(state, event)</code> edge beats the wildcard, and both can be guarded.</li>
+      <li><strong>Determinism enforced at build time.</strong> Two edges for the same <code>(state, event)</code> is a <code>DefinitionError</code>, not a first-match-wins surprise.</li>
+      <li><strong>Immutable history.</strong> A tuple of <code>TransitionRecord</code>s, oldest first, each with <code>.get()</code> and <code>.is_self_transition</code>.</li>
+      <li><strong>Health checks.</strong> <code>terminal_states()</code>, <code>reachable_states()</code> and <code>unreachable_states()</code> walk the graph from the initial state and report what nothing can enter.</li>
+      <li><strong>105 tests across two files.</strong> The definition contract and its errors in one; firing, guards, hook order, history, analysis and Mermaid output in the other.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/state-machine-guards-hooks-mermaid-python-tests.png" width="676" height="1003" loading="lazy"
+           alt="Terminal showing python -m pytest -v in python/state-machine: 105 tests collected and passing, named for definition errors, initial state, inference of states, every accepted transition form, firing and self-transitions, guards and blocked guards, hook order and the two failure modes, history immutability, can, allowed_events, reset, terminal and reachable analysis, and Mermaid output, ending with the summary line 105 passed.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>python/state-machine</code> &mdash; 105 tests collected, 105 passed.</figcaption>
+    </figure>
+
+    <p>The demo output at the top of this post walks nine sections: a happy path, a guard saying no and then yes, an event that is not available from here, the guarded wildcard, <code>can()</code> against <code>allowed_events()</code>, machine health, a duplicate-edge definition error, and fifteen lines of <code>stateDiagram-v2</code> a reader can paste straight into a README.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A JSON or YAML loader, so a machine can be defined as data and validated before it is built in code.</li>
+      <li>A persistence adapter for <code>history</code>, so a machine can resume from where a process left it instead of being reset to a known state.</li>
+      <li>Hierarchical states, so an order can be in <code>fulfilment.shipped</code> without flattening the whole model.</li>
+      <li>A CLI that lints a definition and fails CI when a state is unreachable or the diagram in the README no longer matches.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>The status column is not the bug. The bug is that nothing owns the rules about it. Put the edges in one place, run the guard before the state moves, order the hooks, and let construction reject a definition that contradicts itself &mdash; and the late webhook becomes a <code>TransitionError</code> listing what is actually allowed, instead of a parcel on its way to a refunded customer.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/state-machine">daily-dev-workspace/python/state-machine</a>. Clone it, run <code>python example.py</code> to walk the order lifecycle, then <code>python -m pytest</code> to see the 105 cases pass. If you find a definition it should have rejected, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
