@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Pantry Says 1,500 g of Rice — 400 of Those Grams Went Off Last Tuesday</title>
+<meta name="description" content="A stdlib Python pantry shelf: dated batches, first-expired-first-out withdrawals, a 409 that refuses expired stock and a waste ledger. 121 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/pantry-shelf-fefo-waste-ledger-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Pantry Says 1,500 g of Rice — 400 of Those Grams Went Off Last Tuesday">
+<meta property="og:description" content="A stdlib Python pantry shelf: dated batches, first-expired-first-out withdrawals, a 409 that refuses expired stock and a waste ledger. 121 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/pantry-shelf-fefo-waste-ledger-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/pantry-shelf-fefo-waste-ledger-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="764">
+<meta property="og:image:alt" content="Terminal output of the pantry-shelf demo: three stocked items with soon and expired counts, a 700 ml milk withdrawal split across two expiry batches, a refused over-request with its shortfall details, expired paneer refused for consumption but discarded, an expiring list and a 22.2% waste rate.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-02">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Pantry Says 1,500 g of Rice — 400 of Those Grams Went Off Last Tuesday",
+  "description": "A stdlib Python pantry shelf: dated batches, first-expired-first-out withdrawals, a 409 that refuses expired stock and a waste ledger. 121 tests.",
+  "datePublished": "2026-12-02",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/pantry-shelf-fefo-waste-ledger-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Pantry Says 1,500 g of Rice &mdash; 400 of Those Grams Went Off Last Tuesday</h1>
+    <p class="meta"><time datetime="2026-12-02">2 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/pantry-shelf-fefo-waste-ledger-demo.png" width="676" height="382" loading="eager"
+           alt="Terminal output of python example.py in fullstack-mix/pantry-shelf: three stocked items showing 1500 g of rice, 1500 ml of milk with 500 ml expiring soon and 200 g of paneer already expired; a 700 ml milk withdrawal taken as 500 ml from the 2026-11-27 batch then 200 ml from the 2026-12-08 batch; a refused 5000 ml request reporting wanted 5000, available 800, shortfall 4200; expired paneer refused for consumption then discarded; an expiring list of two soon rows; and a 22.2% waste rate with the ledger line for the withdrawal.">
+      <figcaption>Real output of <code>python example.py</code> in <code>fullstack-mix/pantry-shelf</code> &mdash; batches, an all-or-nothing withdrawal, a refusal and the waste rate.</figcaption>
+    </figure>
+
+    <p>Open a pantry app and it tells you the shelf holds 1,500 g of rice. It does not tell you that 400 g of it expired on 30 November, that a jar decanted months ago should be eaten first, or that a fifth of everything that left this kitchen went into the bin. One number cannot say any of that, because a single <code>quantity</code> column has nowhere to put a date.</p>
+
+    <p>That is the gap I kept hitting in small inventory tools: stock is a scalar, expiry a decoration, waste something nobody records. So the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository is <code>pantry-shelf</code> &mdash; every restock is its own dated batch, consumption is first-expired-first-out, and expired stock is refused instead of quietly eaten.</p>
+
+    <h2>The problem: expiry belongs to the batch, not the item</h2>
+
+    <p>Two cartons of milk are not one item with 1,500 ml in it. They are two batches with two dates, and the one expiring on 27 November goes first. Model them as one row with one <code>expires_on</code> and you get two wrong answers: keep the earliest date and pretend the fresh carton expires too, or keep the latest and drink sour milk.</p>
+
+    <p>The second failure is quieter. When only expired stock is left, most tools subtract it anyway because the arithmetic works. The shelf reports 200 g of paneer, you cook with it, and the app that exists to warn you helped you eat it. The third is the ledger: a consumption and a discard look identical if all you store is &ldquo;quantity went down&rdquo;, so &ldquo;how much of what left was thrown away&rdquo; cannot be computed afterwards.</p>
+
+    <h2>How it works: batches, FEFO, and a refusal that writes nothing</h2>
+
+    <p>The rules live in <code>server/pantry.py</code> as pure functions over dicts and dates &mdash; no database, no clock, no I/O. Expiry is a day stored as <code>YYYY-MM-DD</code>, so &ldquo;expires today&rdquo; never depends on the hour a request arrives. Each batch falls into a bucket from <code>expiry_bucket()</code>: <code>expired</code>, <code>soon</code> (inside the warning window, 7 days by default), <code>fresh</code>, or <code>none</code>. An item takes the worst of its batches.</p>
+
+    <p>The ordering is the part worth reading: soonest expiry, then oldest arrival, then id, with undated stock last. Here is that key and the allocation loop from <code>fefo_plan()</code>, unchanged:</p>
+
+    <pre><code>def _batch_key(batch: dict) -&gt; tuple:
+    """Sort key: soonest expiry first, then oldest arrival, then id.
+
+    Batches with no expiry sort last -- they are the fallback, not the
+    preference -- and the trailing id keeps the order stable when two batches
+    share a date and an arrival stamp.
+    """
+    expires = batch.get("expires_on")
+    return (
+        expires in (None, ""),
+        expires or "",
+        batch.get("added_at") or "",
+        batch.get("id") or "",
+    )
+
+# ... inside fefo_plan(batches, want, today):
+    allocations: list[dict] = []
+    outstanding = want
+    for batch in sorted(usable, key=_batch_key):
+        if outstanding &lt;= 0:
+            break
+        take = min(_remaining(batch), outstanding)
+        allocations.append(
+            {
+                "batch_id": batch.get("id"),
+                "quantity": take,
+                "expires_on": batch.get("expires_on") or None,
+            }
+        )
+        outstanding -= take
+
+    taken = want - outstanding
+    return {
+        "want": want,
+        "allocations": allocations,
+        "taken": taken,
+        "shortfall": outstanding,
+        "complete": outstanding == 0,
+        "available": available - expired,
+        "expired": expired,
+    }</code></pre>
+
+    <p>When the good stock runs out it returns <code>complete: False</code> with a <code>shortfall</code>, never a partial answer, and <code>server/store.py</code> applies that plan inside one SQLite transaction, so a withdrawal is all-or-nothing. Ask for 5,000 ml of milk with 800 ml left and the <code>409</code> carries <code>wanted</code>, <code>available</code>, <code>shortfall</code> and <code>expired</code>. Ask for the 200 g of paneer that went off and the refusal says so: <em>only 0 g of unexpired stock is left; 100 was asked for (200 g is expired -- discard it rather than consuming it)</em>.</p>
+
+    <p>Discards go through <code>discard_plan()</code>, which takes expired batches first and fills the rest from good stock. Every withdrawal and discard lands in a ledger, and <code>waste_summary()</code> divides discards by everything that left the shelf in the window &mdash; 30 days by default, adjustable with <code>?waste_days=</code>. The rest is deliberately boring: <code>server/app.py</code> is a stdlib <code>http.server</code> router that serves <code>client/</code> from the same origin, ids are slugs, units are never converted, and quantities must be whole numbers. Every route takes <code>?today=YYYY-MM-DD</code> to pin the reference day, which makes the demo reproducible.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>3a75029</code>, <em>feat(fullstack-mix): add pantry-shelf with FEFO batches and a waste ledger (#51)</em>. There is no CHANGELOG, so the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A real store.</strong> <code>store.py</code> keeps items, batches and events in SQLite, with atomic withdrawals and a cascade delete; <code>--db pantry.db</code> keeps the shelf between runs.</li>
+      <li><strong>FEFO with a total order.</strong> Expiry, then arrival, then id, so two batches sharing a date still come out the same way every time.</li>
+      <li><strong>Refusals that carry the numbers.</strong> <code>409</code> with the four figures above; <code>422</code> with a readable message for a blank name, an unknown unit, a malformed date or a withdrawal dated tomorrow.</li>
+      <li><strong>A client with no dependencies.</strong> Vanilla JS draws bucket bars, restock, use and discard against the same origin.</li>
+      <li><strong>121 tests across three files</strong> &mdash; engine, store and routes, including end-to-end tests that boot a real server on an ephemeral port to check a <code>409</code>, CORS preflight and static serving.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/pantry-shelf-fefo-waste-ledger-tests.png" width="676" height="1228" loading="lazy"
+           alt="Terminal showing python -m pytest -v in fullstack-mix/pantry-shelf/server: collected 121 items, then named tests passing for the health route, 404 and 405 handling, item creation and its validation errors, restocking, consume and discard, query-parameter pinning, the live socket round trip, date parsing and bucket boundaries, FEFO ordering and tie-breaks, expired stock being skipped, shortfall reporting, waste summaries, store validation and atomic withdrawals, cascade delete and persistence across a reopen, ending with 121 passed in 4.10s.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>fullstack-mix/pantry-shelf/server</code> &mdash; 121 tests collected, 121 passed.</figcaption>
+    </figure>
+
+    <p>The demo at the top is <code>python server/example.py</code>, a tour with no socket involved: drink 700 ml of milk across two batches, over-request and read the shortfall, watch expired paneer refused for consumption but accepted for discard, and finish on a 22.2% waste rate. Run <code>python server/app.py</code> and the same data is served at <code>127.0.0.1:8013</code>.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>Expiry-aware shopping suggestions, turning the &ldquo;soon&rdquo; list into a restock plan.</li>
+      <li>CSV import and export, so a shelf can be audited outside the browser.</li>
+      <li>Optional unit conversion behind an explicit setting, since the no-conversion rule is what keeps every total exact.</li>
+      <li>Authentication and per-household shelves, so one instance serves more than one kitchen.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>The shelf is not wrong because the arithmetic is wrong. It is wrong because a number without a date is a guess, and a total that includes spoiled stock is a lie you discover at dinner. Put the date on the batch, take stock off in expiry order, refuse to consume what has gone off, and count discards separately &mdash; and the pantry tells you something useful before you cook.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/fullstack-mix/pantry-shelf">daily-dev-workspace/fullstack-mix/pantry-shelf</a>. Clone it, run <code>python server/example.py</code> to walk the engine, then <code>python -m pytest -q</code> in <code>server/</code> to see the 121 cases pass. If you find a shelf state it gets wrong, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
