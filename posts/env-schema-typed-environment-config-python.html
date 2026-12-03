@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PORT=8000 Is a String — And That&rsquo;s How Your Config Reaches Production Broken</title>
+<meta name="description" content="A standard-library Python env schema: typed fields, one error listing every bad variable, .env parsing and masked secrets. 56 tests, no dependencies.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/env-schema-typed-environment-config-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="PORT=8000 Is a String — And That&rsquo;s How Your Config Reaches Production Broken">
+<meta property="og:description" content="A standard-library Python env schema: typed fields, one error listing every bad variable, .env parsing and masked secrets. 56 tests, no dependencies.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/env-schema-typed-environment-config-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/env-schema-typed-environment-config-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1098">
+<meta property="og:image:alt" content="Terminal output of the env-schema demo: seven variables parsed from a .env file and shown with the API key masked as three asterisks, real typed values including PORT 9000 and a feature flag dict, one validation error listing two bad keys at once, defaults filling missing variables, and three schema definition mistakes rejected at build time.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-03">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "PORT=8000 Is a String — And That's How Your Config Reaches Production Broken",
+  "description": "A standard-library Python env schema: typed fields, one error listing every bad variable, .env parsing and masked secrets. 56 tests, no dependencies.",
+  "datePublished": "2026-12-03",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/env-schema-typed-environment-config-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>PORT=8000 Is a String &mdash; And That&rsquo;s How Your Config Reaches Production Broken</h1>
+    <p class="meta"><time datetime="2026-12-03">3 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/env-schema-typed-environment-config-python-demo.png" width="676" height="549" loading="eager"
+           alt="Terminal output of python example.py in python/env-schema: seven variables parsed from a .env text, then printed masked with API_KEY shown as three asterisks; typed values proving PORT is the integer 9000, DEBUG is True, ALLOWED_HOSTS has two items and FEATURE_FLAGS has a beta key; one EnvValidationError listing two problems at once for APP_PORT and APP_LOG_LEVEL; defaults filling PORT, LOG_LEVEL and HOSTS; and three schema definition mistakes rejected at build time.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/env-schema</code> &mdash; typed values, masked secrets and every problem reported in one pass.</figcaption>
+    </figure>
+
+    <p>The deploy goes green. Two minutes later the container restarts, and the only line in the log is <code>ValueError: invalid literal for int() with base 10: 'eight thousand'</code>. Someone edited a <code>.env</code> file. Nothing looked at it until the first request arrived.</p>
+
+    <p>I have written that bug more than once, and always the same way: <code>os.environ["PORT"]</code> returns a string, so the conversion happens somewhere deep in a connection pool, far from the name that was actually wrong. One typo produces one traceback per deploy, because the process dies on the first bad variable and never tells you about the other two. So I added <code>env-schema</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository &mdash; declared, typed environment configuration in pure standard-library Python.</p>
+
+    <h2>The problem: environment variables have no shape</h2>
+
+    <p>Every process needs the same three answers before it does any work: which variables are missing, which ones are malformed, and what is the type of the value I just read. A dictionary of strings answers none of them. <code>DEBUG=false</code> is truthy, because it is a non-empty string. <code>ALLOWED_HOSTS</code> is one comma-separated blob until somebody remembers to split it. <code>PORT</code> is an <code>int</code> only because a call site wrapped it in <code>int()</code> and hoped.</p>
+
+    <p>The failure mode is not a crash. It is a crash at the worst time &mdash; after the health check passed, in a retry loop, in one worker out of four, with a message that names no variable. And the fix is never in the traceback, because by then the string has travelled three modules from the name it came from.</p>
+
+    <h2>How it works: declare once, read typed values forever</h2>
+
+    <p>A schema is a list of fields. Each field has a name, a kind, and optionally a default, a range, a choice set, or a secret flag. <code>load()</code> reads a mapping &mdash; <code>os.environ</code> by default &mdash; converts every value, and collects failures instead of raising on the first one.</p>
+
+    <p>Here is the loop that does it, copied from <code>env_schema.py</code> in the repository:</p>
+
+    <pre><code>        for item in self.fields:
+            key = self.key(item.name)
+            raw = source.get(key)
+
+            if raw is None or (self.empty_is_missing and raw.strip() == ""):
+                if item.default is not _UNSET:
+                    values[item.name] = copy.deepcopy(item.default)
+                elif item.required:
+                    errors.append(FieldError(key, item.name, "is required but not set"))
+                else:
+                    values[item.name] = None
+                continue
+
+            try:
+                values[item.name] = item.coerce(raw)
+            except EnvError as exc:
+                errors.append(FieldError(key, item.name, str(exc)))
+
+        if errors:
+            raise EnvValidationError(errors)</code></pre>
+
+    <p>Three decisions live in those twenty lines. Errors accumulate in a list and are raised together at the end, so one <code>load()</code> call reports every bad variable rather than the alphabetically first. The <code>FieldError</code> keeps both the environment key that was read and the declared name, so the message says <code>APP_PORT</code> when the prefix is what actually failed. And <code>copy.deepcopy</code> on defaults means a mutable <code>Field.list(..., default=[])</code> cannot leak state from one <code>load()</code> to the next.</p>
+
+    <p>Because the schema knows the declared type, a value comes back as the thing you wanted. <code>env["PORT"]</code> is <code>9000</code> and <code>env["PORT"] + 1</code> is <code>9001</code>. <code>DEBUG</code> accepts <code>1</code>, <code>true</code>, <code>yes</code>, <code>on</code> and their false counterparts. <code>LOG_LEVEL</code> is matched case-insensitively and returned in its canonical form, so <code>WARNING</code> in the file becomes <code>'warning'</code> in the process. <code>ALLOWED_HOSTS</code> arrives as a list with whitespace trimmed and empty items dropped.</p>
+
+    <p>Secrets are the piece I did not expect to care about until I logged a config object. <code>Field.secret</code> marks a value, and <code>env.masked()</code> replaces it with <code>"***"</code> while <code>env["API_KEY"]</code> still returns the real string. The <code>repr()</code> of the config is built from the masked view, so <code>print(env)</code> is safe to paste into an incident channel.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit &mdash; <code>51479b0</code>, <em>feat(python): add env-schema for typed, validated environment configuration (#52)</em> &mdash; lands the module at <code>python/env-schema/</code>. There is no CHANGELOG in this repository; the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>Ten field factories.</strong> <code>str</code>, <code>int</code>, <code>float</code>, <code>bool</code>, <code>url</code>, <code>json</code>, <code>enum</code>, <code>list</code> and <code>secret</code>, plus range checks on numbers and a choice set on enums.</li>
+      <li><strong>One error, every problem.</strong> <code>EnvValidationError</code> renders a numbered list and exposes <code>.errors</code> and <code>.keys()</code> for tests and startup banners.</li>
+      <li><strong>A real <code>.env</code> parser.</strong> <code>load_dotenv_text()</code> and <code>read_dotenv()</code> handle comments, an <code>export</code> prefix, single and double quotes, escape sequences and trailing comments.</li>
+      <li><strong>Definition mistakes fail at import.</strong> An unknown kind, a field that is both required and defaulted, a minimum above its maximum, or a duplicate name raises <code>EnvError</code> when the schema is built, not at 3 a.m.</li>
+      <li><strong>Empty means missing.</strong> <code>APP_PORT=</code> counts as unset, so the default applies instead of an integer parse error.</li>
+      <li><strong>56 tests in one file.</strong> Every kind, both bool polarities, the range boundaries, the aggregation contract, masking, and the parser's rejection cases.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/env-schema-typed-environment-config-python-tests.png" width="676" height="967" loading="lazy"
+           alt="Terminal showing python -m pytest -v in python/env-schema: 56 test items collected and passing, named for defaults and types, explicit value coercion, the accepted and rejected boolean and integer forms, float range checks, list parsing and its bad-item report, json and url fields, the all-problems-reported-at-once contract, empty string handling, masking and repr, schema definition guards, and the dotenv parser's basics, escapes, comments and malformed-line rejections, ending with the summary line 56 passed.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>python/env-schema</code> &mdash; 56 tests collected, 56 passed.</figcaption>
+    </figure>
+
+    <p>The demo output at the top of this post runs five sections: a valid <code>.env</code> file parsed and loaded, the types proved with arithmetic and <code>len()</code>, two bad variables reported together, defaults filling the gaps, and three definition errors caught before any value is read.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A <code>.env.example</code> generator that writes the template straight from a schema, so the sample file cannot drift from the code.</li>
+      <li>A typed settings object per section, so a service can ask for <code>database.url</code> instead of remembering that it is <code>DATABASE_URL</code>.</li>
+      <li>A startup helper that prints the masked config and exits non-zero with the full error list, for use as the first line of <code>main()</code>.</li>
+      <li>Deprecation windows on fields, so a renamed variable can warn for one release before it becomes required.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Configuration is a contract, and a contract that lives only in a README is not enforced by anything. Declare the fields, convert once at the boundary, and refuse to start when the contract is broken &mdash; and the typo that used to surface as a connection-pool traceback becomes one line naming the variable, before the process accepts a single request.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/env-schema">daily-dev-workspace/python/env-schema</a>. Clone it, run <code>python example.py</code> to watch a <code>.env</code> file become typed values, then <code>python -m pytest</code> to see the 56 cases pass. If you find a variable it should have rejected, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
