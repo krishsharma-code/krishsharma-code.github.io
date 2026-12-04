@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Formatter Prints 12,34,567 — Your Parser Reads 12.34567</title>
+<meta name="description" content="A dependency-free ES module for Intl number, currency and percent formatting, a tolerant parser for Indian lakh grouping, and drift-free step rounding.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/number-kit-intl-number-parsing-rounding-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Formatter Prints 12,34,567 — Your Parser Reads 12.34567">
+<meta property="og:description" content="Formatting, parsing and rounding are three problems wearing one coat. A dependency-free ES module that runs in the browser and in Node, with Indian grouping, a tolerant parser that returns null instead of NaN, and drift-free step rounding.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/number-kit-intl-number-parsing-rounding-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/number-kit-intl-number-parsing-rounding-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="600">
+<meta property="og:image:alt" content="Terminal output of a Node driver importing number-kit.js: formatNumber of 1234567.891 printed as 12,34,567.891 under en-IN and 1,234,567.891 under en-US, formatCurrency of 1234.5 in INR printed as the rupee sign followed by 1,234.50, parseNumber of the rupee string with lakh grouping returning 1234567.89, parseNumber of abc returning null, roundTo of 1.005 to a step of 0.01 returning 1.01, and pluralize of 2 returning 2 items">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-04">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Formatter Prints 12,34,567 — Your Parser Reads 12.34567",
+  "description": "A dependency-free ES module for Intl number, currency and percent formatting, a tolerant parser for Indian lakh grouping, and drift-free step rounding.",
+  "datePublished": "2026-12-04",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/number-kit-intl-number-parsing-rounding-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Formatter Prints 12,34,567 — Your Parser Reads 12.34567</h1>
+    <p class="meta"><time datetime="2026-12-04">4 December 2026</time> · Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/number-kit-intl-number-parsing-rounding-js-demo.png" width="676" height="300" loading="eager"
+           alt="Terminal output of a Node driver importing number-kit.js. formatNumber(1234567.891) returns the string 12,34,567.891 under the default Indian locale and 1,234,567.891 with locale en-US. formatCurrency(1234.5, INR) returns the rupee symbol followed by 1,234.50. formatCurrency(1234, INR, fromMinorUnits true) returns the rupee symbol followed by 12.34. formatCompact(1200000) under en-IN returns 12L. formatPercent(0.125) returns 13%. formatRange(3, 7) under de-DE returns 3 en dash 7. parseNumber of the rupee string with lakh grouping returns 1234567.89, parseNumber of (1,234) returns -1234, parseNumber of 1.234,56 returns 1234.56, parseNumber of 1,5 returns 1.5 and parseNumber of abc returns null. roundTo(1.005, 0.01) returns 1.01, roundTo(0.1 + 0.2, 0.01) returns 0.3, roundTo(2.5, 1) with half-even returns 2, and pluralize(2) returns the string 2 items.">
+      <figcaption>Real output of a Node driver importing <code>number-kit.js</code> from the repo: formatting, parsing, rounding and plural selection, run on Node 20 with the full ICU data that ships with it.</figcaption>
+    </figure>
+
+    <p>A checkout page prints ₹1,234.50. The same amount comes back from an input field as <code>"1,234.50"</code>, gets fed to <code>parseFloat</code>, and becomes <code>1</code>. Nothing throws. The order saves, the invoice is wrong, and the bug surfaces two weeks later in a reconciliation sheet nobody trusts.</p>
+
+    <p>Numbers in an interface are three problems wearing one coat: showing them, reading them back, and rounding them without drift. That is the space <code>number-kit</code> lives in — a module I added to <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> this week under <code>web-frontend/number-kit/</code>: one dependency-free ES module that runs unchanged in the browser and in Node, with 42 tests and a live playground.</p>
+
+    <h2>The problem: three formats, one column</h2>
+
+    <p><strong>Formatting is a locale problem, not a string problem.</strong> Hand-written grouping helpers assume thousands separated by three. Indian grouping is not that: 12,34,567 puts the first comma after three digits and every later one after two, because the units are lakh and crore. A regular expression gets it wrong; the platform gets it right.</p>
+
+    <p><strong>Parsing is where money dies.</strong> The page then reads a value back — from an <code>&lt;input&gt;</code>, a CSV column, a pasted cell — carrying a rupee sign, lakh grouping, accounting parentheses, a Unicode minus from a PDF, or a European decimal comma. <code>parseFloat("1.234,56")</code> is <code>1.234</code>. <code>Number("1,5")</code> is <code>NaN</code>, and <code>NaN</code> travels: it compares false to everything and poisons every total downstream without throwing.</p>
+
+    <p><strong>Rounding drifts.</strong> Ask for a price rounded to the nearest paisa and <code>Math.round(1.005 * 100) / 100</code> gives <code>1</code>, because 1.005 is stored slightly below 1.005. <code>0.1 + 0.2</code> is <code>0.30000000000000004</code>. GST invoices do not forgive a paisa.</p>
+
+    <h2>How it works: platform first, then the tolerant edges</h2>
+
+    <p>Formatting goes through <code>Intl.NumberFormat</code>, so grouping, currency symbols, compact units and percent signs all come from the platform's CLDR data instead of from a table I maintain. <code>formatNumber</code> defaults to <code>en-IN</code> and passes any <code>Intl</code> option straight through; <code>formatCurrency</code>, <code>formatPercent</code>, <code>formatCompact</code> and <code>formatRange</code> are thin wrappers over the same formatter, and formatters are memoised by locale and options up to 100 entries because constructing one is the expensive part.</p>
+
+    <p>The interesting half is the input that is not a number. Every formatting call routes a string through the same parser, so <code>formatNumber("1,23,456")</code> is <code>1,23,456</code> rather than <code>NaN</code>. <code>parseNumber</code> reads accounting parentheses as a negative, accepts a Unicode minus, detects the decimal separator by position — with both <code>.</code> and <code>,</code> present the right-most one wins, so <code>1.234,56</code> is <code>1234.56</code> — and checks that grouping matches western or Indian shape before trusting it. Ambiguity returns <code>null</code>, never <code>NaN</code>: <code>null</code> is something a caller can branch on.</p>
+
+    <p>Rounding is the part I most wanted to get exactly right, because it is the part with a money bug in it. Two small functions carry it:</p>
+
+    <pre><code>function despeckle(value) {
+  if (!Number.isFinite(value) || value === 0) return value;
+  const rounded = Number(value.toPrecision(15));
+  return Number.isFinite(rounded) ? rounded : value;
+}
+
+export function roundTo(value, step = 1, options = {}) {
+  const mode = options.mode ?? "half-up";
+  if (!ROUNDING_MODES.has(mode)) throw new TypeError(`unknown rounding mode: ${JSON.stringify(mode)}`);
+  const amount = typeof value === "string" ? parseNumber(value) : Number(value);
+  const size = Number(step);
+  if (amount === null || !Number.isFinite(amount)) throw new TypeError(`roundTo needs a finite value, got ${JSON.stringify(value)}`);
+  if (!Number.isFinite(size)) throw new TypeError(`roundTo needs a finite step, got ${JSON.stringify(step)}`);
+  if (size <= 0) throw new RangeError("roundTo needs a step greater than zero");
+  const steps = despeckle(amount / size);
+  return despeckle(roundInteger(steps, mode) * size);
+}</code></pre>
+
+    <p>The trick is the order of operations. Instead of multiplying by 100, rounding and dividing — which pushes binary error into the integer you round — <code>roundTo</code> divides by the step, cleans the quotient back to 15 significant digits, rounds the integer, then multiplies and cleans again. So <code>roundTo(1.005, 0.01)</code> is <code>1.01</code> and <code>roundTo(0.1 + 0.2, 0.01)</code> is <code>0.3</code>. Five modes ship: <code>half-up</code> sends halves away from zero, the financial convention; <code>half-even</code> is banker's rounding, so <code>roundTo(2.5, 1, { mode: "half-even" })</code> is <code>2</code>; plus <code>floor</code>, <code>ceil</code> and <code>trunc</code>.</p>
+
+    <p>Bad arguments throw rather than returning something plausible, deliberately: a zero step is a <code>RangeError</code>, an unknown mode a <code>TypeError</code>, and <code>formatCurrency</code> rejects anything that is not a three-letter currency code.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>This week's commit (<code>d7b4ac3</code>, <em>feat(web-frontend): add number-kit for Intl formatting, tolerant parsing and drift-free rounding</em>) adds the module under <code>web-frontend/number-kit/</code>:</p>
+
+    <ul>
+      <li><strong>Locale-aware formatting.</strong> <code>formatNumber</code>, <code>formatCurrency</code>, <code>formatPercent</code>, <code>formatCompact</code> and <code>formatRange</code>, all defaulting to <code>en-IN</code> and all accepting any <code>Intl</code> option plus a <code>fallback</code> string for values that will not format.</li>
+      <li><strong>Money from minor units.</strong> <code>formatCurrency(1234, "INR", { fromMinorUnits: true })</code> is <code>₹12.34</code>, dividing by the currency's own minor-unit digits rather than a hard-coded 100.</li>
+      <li><strong>A tolerant parser.</strong> Grouped western and Indian digits, currency symbols, accounting parentheses, Unicode minus, mixed decimal separators — and <code>null</code> for anything ambiguous.</li>
+      <li><strong>Opt-in scaling only.</strong> <code>"12%"</code> stays <code>12</code> unless you pass <code>percent: true</code>; <code>"1.2cr"</code> is rejected unless you pass <code>multipliers: true</code>. Silent scaling is how money bugs happen.</li>
+      <li><strong>Plurals from CLDR.</strong> <code>pluralCategory</code> and <code>pluralize</code> read <code>Intl.PluralRules</code>, so <code>pluralize(2, ["item", "items"], "en-US")</code> is <code>"2 items"</code>.</li>
+      <li><strong>42 tests and a playground.</strong> <code>node --test</code> covers the locale output, the parser edge cases, every rounding mode and the argument errors; <code>index.html</code> is a live playground over the module with no build step.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/number-kit-intl-number-parsing-rounding-js-tests.png" width="676" height="339" loading="lazy"
+           alt="Terminal showing npm test in web-frontend/number-kit with the last two passing subtests named pluralize falls back to other, then one and pluralize rejects forms it cannot resolve, followed by the TAP summary line 1 to 42, tests 42, suites 0, pass 42, fail 0, cancelled 0, skipped 0, todo 0.">
+      <figcaption>The suite as it runs in the repo: <code>npm test</code> reporting <code># pass 42</code> and <code># fail 0</code>.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps; none of these exist in the repo yet:</p>
+
+    <ul>
+      <li>A BigInt path for <code>parseNumber</code>, so a value beyond 2<sup>53</sup> comes back exact instead of as the nearest double.</li>
+      <li>Currency metadata for minor-unit digits read from one documented table rather than resolved per call, with a test per currency.</li>
+      <li>TypeScript declaration files generated from the JSDoc that is already in the source.</li>
+      <li>A published package with a tagged release, so the module can be installed rather than copied.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A number shown to a user and the same number read back are two different objects — one is presentation, the other is data — and they agree only because both sides use the same rules: the platform's grouping, a parser that refuses ambiguity, and rounding that does not accumulate binary error. None of the three is large. All three are easy to skip, and each one skipped is a support ticket written in a currency the customer did not expect.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/number-kit">daily-dev-workspace/web-frontend/number-kit</a>. Clone it, run <code>npm test</code> to watch the forty-two cases pass, then open <code>index.html</code> and try your own locale and your own messy string. If your formatter and your parser disagree about <code>12,34,567</code>, that is exactly the bug this module was written for — tell me about it, or open an issue with the string that breaks it.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) — Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">← All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
