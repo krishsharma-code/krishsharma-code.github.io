@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UUIDv4 Sorts Randomly &mdash; ULIDs Sort by the Clock</title>
+<meta name="description" content="A standard-library Python ULID kit: 128-bit ids that sort by creation time, stay monotonic inside one millisecond, and refuse bad input. 103 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/ulid-kit-sortable-timestamped-ids-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="UUIDv4 Sorts Randomly &mdash; ULIDs Sort by the Clock">
+<meta property="og:description" content="A standard-library Python ULID kit: 128-bit ids that sort by creation time, stay monotonic inside one millisecond, and refuse bad input. 103 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/ulid-kit-sortable-timestamped-ids-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/ulid-kit-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1546">
+<meta property="og:image:alt" content="Terminal output of the ulid-kit demo: one ULID split into its 10-character timestamp and 16-character random part, ten ids generated inside a single millisecond and shown strictly increasing, three ids whose insertion order equals sorted order, six refusal messages naming the exact bad character and position, and a ULID to UUID round trip.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-05">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "UUIDv4 Sorts Randomly — ULIDs Sort by the Clock",
+  "description": "A standard-library Python ULID kit: 128-bit ids that sort by creation time, stay monotonic inside one millisecond, and refuse bad input. 103 tests.",
+  "datePublished": "2026-12-05",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/ulid-kit-sortable-timestamped-ids-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>UUIDv4 Sorts Randomly &mdash; ULIDs Sort by the Clock</h1>
+    <p class="meta"><time datetime="2026-12-05">5 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/ulid-kit-python-demo.png" width="676" height="773" loading="eager"
+           alt="Terminal output of python example.py in python/ulid-kit: one ULID 01ARYZ6S41041061050R3GG28A split into a 10-character timestamp reading 1469918176385 ms and a 16-character random part, its 128-bit value and UUID form; ten ids generated inside a single millisecond counting from 000 to 009 and reported strictly increasing; three ids whose insertion order matches sorted order with each timestamp printed; six refusal messages naming the bad character and its position; and a ULID to UUID round trip returning the original string.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/ulid-kit</code> &mdash; anatomy, monotonic generation, sort order, refusals and UUID interop.</figcaption>
+    </figure>
+
+    <p>A UUIDv4 is 122 random bits. Two of them created a microsecond apart land in completely unrelated corners of the keyspace, and every database that uses one as a primary key pays for that randomness on every insert: a B-tree index written in random order means pages split, caches miss, and a table that should be append-only behaves like a shuffle.</p>
+
+    <p>I wanted the opposite property without giving up 128 bits of identifier. So I added <code>ulid-kit</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: ULIDs in pure standard-library Python, with the one thing the specification leaves to the implementation &mdash; monotonic generation &mdash; done properly.</p>
+
+    <h2>The problem: an id that is also a sort key</h2>
+
+    <p>A ULID is 26 characters of Crockford base32. The first 48 bits are a millisecond timestamp, the last 80 bits are randomness. Because the time comes first in the text too, <code>sorted()</code> over a list of ULID strings is the same as ordering by creation. A UUIDv4 cannot do that: its creation time is not in it at all, so "give me the newest 20 rows" becomes an <code>ORDER BY created_at</code> over a column you have to maintain and index separately.</p>
+
+    <p>The usual shortcut is a timestamp-prefixed string, and that fails too: two rows created in the same millisecond collide, so the prefix widens, a counter is shared, or the insert retries. A ULID implementation that draws 80 fresh random bits per call has the same problem inside one millisecond &mdash; the ids sort randomly against each other, which defeats putting the time first.</p>
+
+    <h2>How it works: keep the time, increment the randomness</h2>
+
+    <p>Parsing and encoding are the easy half: 48 bits of milliseconds, 80 bits of randomness, Crockford base32, and a strict decoder that refuses <code>I</code>, <code>L</code>, <code>O</code> and <code>U</code> instead of quietly folding them to <code>1</code>, <code>1</code>, <code>0</code> and <code>V</code>. The half that decides whether your index is healthy is the factory, and it is about fifteen lines. Here it is, copied from <code>ulid_kit.py</code>:</p>
+
+    <pre><code>        if self._last_ms is not None and ms &lt;= self._last_ms:
+            # Same millisecond (or a clock that went backwards): keep time
+            # fixed and move the random part forward by one.
+            ms = self._last_ms
+            nxt = self._last_random + 1
+            if nxt &gt; MAX_RANDOM:
+                raise UlidError(
+                    f"randomness exhausted for timestamp {ms} ms: 2**80 ULIDs "
+                    "were generated in one millisecond"
+                )
+            self._last_random = nxt
+        else:
+            self._last_random = int.from_bytes(_to_random_bytes(self._rng(RANDOM_BYTES)), "big")
+
+        self._last_ms = ms
+        return _encode((ms &lt;&lt; 80) | self._last_random)</code></pre>
+
+    <p>Three decisions are packed into that block. When the clock has not moved &mdash; or has moved backwards, after an NTP correction or a manual change &mdash; the timestamp is held at the last value used and the random part is incremented instead of redrawn. Successive ids are then strictly increasing even when they share a millisecond, which is what lets a primary key stay append-only under load. Second, when the 80-bit random part is exhausted the factory raises rather than borrowing a millisecond that never happened: a timestamp that did not occur is a worse lie than an error. Third, a clock is only trusted to move time forward, so the id sequence never goes backwards when the machine's clock does.</p>
+
+    <p>Everything else follows from having a real value type. <code>Ulid</code> instances are immutable, hashable, and ordered by value, and ordering by value agrees with ordering by text &mdash; so the database sorts the strings while Python sorts the objects, and both get the same answer. <code>Ulid.datetime</code> returns a timezone-aware UTC datetime built with integer <code>timedelta</code> arithmetic, so no millisecond is lost to float rounding, and <code>from_uuid()</code> / <code>to_uuid()</code> move the same 128 bits between formats.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit &mdash; <code>42c9dfb</code>, <em>feat(python): add ulid-kit for sortable timestamped ids with monotonic generation (#54)</em> &mdash; lands the module at <code>python/ulid-kit/</code>. There is no CHANGELOG in this repository; the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A monotonic factory.</strong> <code>UlidFactory(clock=..., rng=...)</code> with both dependencies injectable, so a test can assert the exact id string rather than the shape of it.</li>
+      <li><strong>Strict parsing with real messages.</strong> A malformed ULID raises <code>UlidError</code> naming the character and its position, and telling you what Crockford base32 writes instead.</li>
+      <li><strong>The 128-bit boundary enforced.</strong> 26 base32 characters carry 130 bits, so a first character above <code>7</code> is rejected; <code>MIN_ULID</code> and <code>MAX_ULID</code> are exported for range queries.</li>
+      <li><strong>A documented datetime ceiling.</strong> The 48-bit field reaches the year 10889, but Python's <code>datetime</code> stops at 9999 &mdash; <code>Ulid.datetime</code> raises past that point while <code>Ulid.timestamp_ms</code> keeps working.</li>
+      <li><strong>UUID interop in both directions.</strong> The same 128 bits, either way, with a round trip covered by tests.</li>
+      <li><strong>103 tests.</strong> The specification's own example string and its monotonicity vector, encode and decode round trips at the boundaries, every refusal message, hashing, pickling, clock regressions, random-part exhaustion, and the module's doctests.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/ulid-kit-python-tests.png" width="676" height="966" loading="lazy"
+           alt="Terminal showing python -m pytest -v in python/ulid-kit: 103 collected test items passing, named for the Crockford alphabet, the specification example string, encode and decode round trips at the boundaries, strict parsing with each refusal message, factory monotonic increments inside one millisecond, a clock that steps backwards, random exhaustion, ULID and UUID interop, ordering that matches string sorting, pickling, and the datetime ceiling, ending with the summary line 103 passed.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>python/ulid-kit</code> &mdash; 103 tests collected, 103 passed.</figcaption>
+    </figure>
+
+    <p>The demo above runs five sections: one id split into its parts, ten ids generated inside one millisecond, three records whose insertion order equals sorted order, six refusals with their exact messages, and a ULID to UUID round trip. Every id comes from an injected clock and random source, so the output is identical on every machine &mdash; which is why the tests can assert on exact strings.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A small CLI, <code>python -m ulid_kit</code>, that mints or decodes one id from the terminal.</li>
+      <li>Optional Crockford decoding that accepts the <code>I</code>/<code>L</code>/<code>O</code> aliases behind an explicit flag, for importing legacy data.</li>
+      <li>SQLAlchemy and Django field types built on <code>Ulid.value</code>, kept outside the core so the package stays standard-library only.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>An identifier usually carries two jobs: name a row, and tell you when it was made. A UUIDv4 does only the first, so the second becomes a column, an index and a query. A ULID does both in 26 characters, and the monotonic factory is what keeps that ordering true at the insert rates a real service sees.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/ulid-kit">daily-dev-workspace/python/ulid-kit</a>. Clone it, run <code>python example.py</code> to watch ten ids stay ordered inside one millisecond, then <code>python -m pytest</code> to see the 103 cases pass. If you find an input it should have rejected, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
