@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>You Render 100,000 Rows to Show 18 of Them</title>
+<meta name="description" content="A DOM-free JavaScript virtual list: Fenwick-tree item sizes make every window O(log n), with scroll anchoring and 25 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/virtual-list-windowing-long-lists-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="You Render 100,000 Rows to Show 18 of Them">
+<meta property="og:description" content="A DOM-free JavaScript virtual list: Fenwick-tree item sizes make every window O(log n), with scroll anchoring and 25 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/virtual-list-windowing-long-lists-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/virtual-list-windowing-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1456">
+<meta property="og:image:alt" content="Terminal output of the virtual-list demo: a 100,000-row list of 44px rows scrolled to 4,400px returns window start=96 end=118 with padTop=4224 and padBottom=4,394,808; boundary lookups; six rows rendered for a 201px viewport; overscan clamped at both ends; three measured rows shifting the scroll offset by 76 and -26 pixels; four alignments for row 300; eleven TypeError and RangeError messages; and a padding check that reconstructs 50,000px exactly.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-06">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "You Render 100,000 Rows to Show 18 of Them",
+  "description": "A DOM-free JavaScript virtual list: Fenwick-tree item sizes make every window O(log n), with scroll anchoring and 25 passing tests.",
+  "datePublished": "2026-12-06",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/virtual-list-windowing-long-lists-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>You Render 100,000 Rows to Show 18 of Them</h1>
+    <p class="meta"><time datetime="2026-12-06">6 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/virtual-list-windowing-js-demo.png" width="676" height="728" loading="eager"
+           alt="Terminal output of node demo.mjs in web-frontend/virtual-list: section one shows a 100,000-row list of 44px rows scrolled to 4,400px returning start=96 end=118 size=22, offset=4224, padTop=4224, padBottom=4394808 and totalSize=4400000; section two prints indexAt lookups 0, 44, 80, 88 and 4399 returning 0, 1, 1, 2 and 99; section three renders six rows for a 201px viewport over 40px rows; section four clamps overscan at the top and bottom and still returns one row for a zero viewport; section five measures three rows and shows the scroll offset moving from 2000 to 2076 to 2050; section six prints start, end, center and nearest offsets for row 300; section seven lists eleven RangeError and TypeError messages; section eight shows padTop plus rendered rows plus padBottom equal to 50,000px.">
+      <figcaption>Real output of <code>node demo.mjs</code> against <code>web-frontend/virtual-list</code> &mdash; window maths, boundary lookups, overscan clamping, scroll anchoring, four alignments, argument errors, the padding identity.</figcaption>
+    </figure>
+
+    <p>A list of 100,000 rows at 44 pixels each is 4,400,000 pixels tall. The viewport is 600. So the browser holds 99,982 rows nobody will look at, and smooth scrolling is the one thing the layout engine cannot give.</p>
+
+    <p>The argument for a virtual list is old news. What is said less often is that the hard part is not the rendering but the arithmetic: for this scroll offset and this viewport, which rows exist, and where does the first one start? I added <code>virtual-list</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository to answer that in one place, with no DOM involved, so the arithmetic can be tested and the renderer can stay a loop.</p>
+
+    <h2>The problem: three answers nobody agrees on</h2>
+
+    <p>Every virtual list produces three numbers for a scroll position: the first row to render, the exclusive end of that block, and the pixel offset where it begins. Get one wrong and the bug is one the user feels but cannot describe.</p>
+
+    <p>The usual failure is the fold. With 40-pixel rows and a 201-pixel viewport, five rows fit and the sixth is cut in half; render five and the row the user is staring at is blank until they scroll one more pixel. The module renders six, because a partially visible row is a visible row. The second failure is variable heights: measure one row and every offset below it changes, so the content under the cursor jumps by the amount you just measured. The third is the fix people reach for first &mdash; a prefix-sum array &mdash; which makes each re-measurement O(n), and with 100,000 rows that is the stutter you were trying to remove.</p>
+
+    <h2>How it works: sizes in a Fenwick tree, windows in one function</h2>
+
+    <p><code>SizeIndex</code> holds item sizes in a Fenwick, or binary indexed, tree. Every row starts at the default size, and the tree is built in one pass. After that, a prefix sum (where does row <em>i</em> start?), a lookup by pixel offset (which row covers this pixel?) and a re-measure are all O(log n). With 100,000 rows that is 17 steps instead of 100,000, and the demo prints exactly what it buys you: at a scroll offset of 4,400 pixels the window is rows 96 to 118 &mdash; 22 rows rendered, a <code>padTop</code> of 4,224 pixels and a <code>padBottom</code> of 4,394,808.</p>
+
+    <p><code>computeWindow</code> is the function that turns a scroll position into those numbers. Here is the core of it, copied from <code>virtual-list.js</code>:</p>
+
+    <pre><code>  const top = Math.min(scrollOffset, Math.max(0, totalSize - 1));
+  const bottom = top + viewportSize;
+
+  const startIndex = index.indexAt(top);
+  // The window ends at the first item that starts at or after `bottom`,
+  // unless `bottom` falls inside an item, in which case that item is included.
+  let endIndex = index.indexAt(bottom);
+  if (index.offsetOf(endIndex) + EPSILON &lt; bottom) endIndex += 1;
+  if (viewportSize &lt;= 0) endIndex = startIndex + 1;
+
+  const start = Math.max(0, startIndex - overscan);
+  const end = Math.min(count, Math.max(endIndex, startIndex + 1) + overscan);
+  const offset = index.offsetOf(start);
+
+  return {
+    start,
+    end,
+    offset,
+    totalSize,
+    padTop: offset,
+    padBottom: totalSize - index.offsetOf(end),
+    count,
+    size: end - start,
+  };</code></pre>
+
+    <p>Three details carry most of the behaviour. <code>end</code> is exclusive, so the render loop is <code>for (let i = win.start; i &lt; win.end; i++)</code>. A boundary belongs to the item that starts there, which is why <code>indexAt(80)</code> over 44-pixel rows is row 1 and not row 0 &mdash; a window beginning exactly on a row edge starts at that row instead of ending one short. And <code>padTop</code> plus the rendered rows plus <code>padBottom</code> always reconstruct the full list height, the property that keeps the scrollbar honest; the demo asserts it and gets 12,150 + 1,150 + 36,700 = 50,000 pixels.</p>
+
+    <p><code>indexAt</code> is why this is O(log n) rather than a scan: it walks the tree by powers of two, taking the largest position whose prefix sum still fits inside the offset.</p>
+
+    <p><code>VirtualList</code> adds the state a real component needs: it remembers the viewport and holds the scroll position still when a row above it changes height. In the demo, row 12 grows from 44 to 120 pixels while the list is scrolled to 2,000; the module reports a delta of 76 and moves the offset to 2,076, so the content under the cursor stays put. Row 61 then grows by 52 pixels and the offset stays at 2,050, because a row below the viewport has no business moving anything.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit &mdash; <code>3604449</code>, <em>feat(web-frontend): add virtual-list for O(log n) windowing of long lists (#55)</em> &mdash; lands the module at <code>web-frontend/virtual-list/</code>. There is no CHANGELOG in this repository; the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>One dependency-free ES module.</strong> <code>virtual-list.js</code> never touches <code>document</code>, never reads <code>getBoundingClientRect</code>, and runs unchanged in Node &mdash; which is what makes the test suite possible.</li>
+      <li><strong>Fenwick-tree sizes.</strong> <code>new SizeIndex(count, defaultSize)</code> with <code>offsetOf</code>, <code>sizeOf</code>, <code>set</code> and <code>indexAt</code>.</li>
+      <li><strong>A window function with real semantics.</strong> Exclusive <code>end</code>, overscan clamped at both edges, a partially visible row included, and one row returned for a zero-height viewport so the first paint is never empty.</li>
+      <li><strong>Four scroll alignments.</strong> <code>offsetForIndex</code> handles <code>start</code>, <code>end</code>, <code>center</code> and <code>nearest</code>, clamps to the scrollable range so <code>el.scrollTop = offset</code> is always safe, and treats <code>nearest</code> as a no-op when the row is already visible.</li>
+      <li><strong>Errors instead of plausible answers.</strong> A zero default size, a negative count, an index past the end, a non-finite offset, an unknown alignment &mdash; each throws a <code>TypeError</code> or <code>RangeError</code> naming the argument.</li>
+      <li><strong>A browser demo and 25 tests.</strong> <code>index.html</code> runs 100,000 rows with a jump-to-row box and a fixed/variable height switch; <code>npm test</code> runs <code>node --test</code> over 25 cases, one of which checks <code>indexAt</code> against a linear scan.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/virtual-list-windowing-js-tests.png" width="676" height="420" loading="lazy"
+           alt="Terminal showing node --test --test-reporter=spec in web-frontend/virtual-list: 25 passing tests named for the default item size, the empty list, set deltas, offsets matching a naive prefix sum, indexAt against a linear scan, rejection of nonsense arguments, visible fixed-height items, the partially visible item at the bottom, overscan clamping, variable heights, a zero-height viewport, padding that reconstructs the total size, the four offsetForIndex alignments, clamping to the scrollable range, clamp validation, remembered viewports, scroll stability when a row above grows, no-op measurements, scrollToIndex and a shrinking list; ending with tests 25, pass 25, fail 0.">
+      <figcaption>Real output of <code>node --test --test-reporter=spec</code> in <code>web-frontend/virtual-list</code> &mdash; 25 tests, 25 passing, no dependencies.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A thin <code>ResizeObserver</code> helper that feeds measured heights straight into <code>measure()</code>, so callers stop writing the same loop.</li>
+      <li>Sticky group headers, which need the window to carry the header above <code>start</code> as a fourth number.</li>
+      <li>React and Svelte bindings, kept outside the core module so it stays DOM-free and testable in Node.</li>
+      <li>TypeScript declarations generated from the JSDoc already in the source, and horizontal windowing that reuses <code>SizeIndex</code> for column widths.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A long list is not a rendering problem. It is a question about prefix sums, asked again on every scroll event, and the answer has to be cheap, correct at the edges, and stable when a row changes height. Keeping that arithmetic out of the DOM is what lets you prove it: 25 tests, no browser, no dependencies.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/virtual-list">daily-dev-workspace/web-frontend/virtual-list</a>. Open <code>index.html</code> to scroll 100,000 rows in a browser, run <code>npm test</code> to watch the 25 cases pass, and read <code>README.md</code> for the semantics behind them. If you find a scroll position where the paddings stop reconstructing the total height, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
