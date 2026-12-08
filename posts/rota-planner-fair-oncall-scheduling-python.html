@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your On-Call Rota Is Fair Until Someone Counts the Weekends</title>
+<meta name="description" content="Fair on-call rota planning in pure Python: least-loaded, longest-rested assignment, days away, shift caps and a fairness report with a real spread.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/rota-planner-fair-oncall-scheduling-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your On-Call Rota Is Fair Until Someone Counts the Weekends">
+<meta property="og:description" content="Fair on-call rota planning in pure Python: least-loaded, longest-rested assignment, days away, shift caps and a fairness report with a real spread.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/rota-planner-fair-oncall-scheduling-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/rota-planner-fair-oncall-scheduling-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="501">
+<meta property="og:image:alt" content="Terminal output of python server/example.py for rota-planner: a one-week rota from 2026-12-07 to 2026-12-13 assigning Asha, Bharat, Chitra, Dev, Asha, Chitra and Bharat one day each, then a fairness table showing 7/7 slots filled, a spread of 1 shift, and per-person shares of 28.6 percent for three people and 14.3 percent for the fourth.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-08">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your On-Call Rota Is Fair Until Someone Counts the Weekends",
+  "description": "Fair on-call rota planning in pure Python: least-loaded, longest-rested assignment, days away, shift caps and a fairness report with a real spread.",
+  "datePublished": "2026-12-08",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/rota-planner-fair-oncall-scheduling-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your On-Call Rota Is Fair Until Someone Counts the Weekends</h1>
+    <p class="meta"><time datetime="2026-12-08">8 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/rota-planner-fair-oncall-scheduling-demo.png" width="676" height="250" loading="eager"
+           alt="Terminal output of python server/example.py in fullstack-mix/rota-planner: a rota for 2026-12-07 to 2026-12-13 with one slot per day assigning Asha on Monday, Bharat on Tuesday, Chitra on Wednesday, Dev on Thursday, Asha on Friday, Chitra on Saturday and Bharat on Sunday; below it the line 7/7 slots filled, spread 1 shift(s), then a fairness table listing Asha with two shifts at 28.6 percent and a cap of 3, Bharat with two shifts at 28.6 percent and no cap, Chitra with two shifts at 28.6 percent and a cap of 3, and Dev with one shift at 14.3 percent and no cap.">
+      <figcaption>Real output of <code>python server/example.py</code> in <code>fullstack-mix/rota-planner</code> &mdash; a one-week rota and the fairness table that follows it.</figcaption>
+    </figure>
+
+    <p>Somebody always ends up with the Saturday. In a four-person team the on-call rota is usually a spreadsheet, a name per row, and a promise that it evens out. Then December arrives, two people are travelling, one has a wedding, and the same engineer covers three weekends in a row while the sheet still says everything is fine.</p>
+
+    <p>The sheet is not lying on purpose. It has no memory of who was on last week, no idea that Chitra marked herself away on the 9th, and no column that would let you check the word &ldquo;fair&rdquo;. So the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository is <code>rota-planner</code>: give it a team, the days people are away, an optional shift cap and a date range, and it returns a balanced schedule with a fairness report attached.</p>
+
+    <h2>The problem: fairness is a claim nobody measures</h2>
+
+    <p>Three things break a hand-built rota, and none of them are about picking names. The first is <strong>load drift</strong>. Assign by feel and the person who says yes most often gets the most shifts, because availability is mistaken for fairness. The second is <strong>memory</strong>. A fair rotation is a round-robin, and a round-robin needs to know who went last &mdash; something a spreadsheet holds only if somebody typed it, correctly, every week. The third is <strong>honesty about the gaps</strong>. When everyone is away on the 9th, most tools quietly put the nearest name in the cell. The rota then looks complete and is wrong, which is worse than a hole you can see.</p>
+
+    <p>And the question a team actually asks &mdash; <em>is this balanced?</em> &mdash; has no answer, because a grid is not a measurement.</p>
+
+    <h2>How it works: fewest shifts, then longest rested</h2>
+
+    <p>The scheduler lives in <code>server/rota.py</code> as pure functions over dates and dicts. No database, no clock, no sockets &mdash; the same inputs always produce the same roster, which is what makes it testable. Every slot is filled in one pass, and the decision is a two-key sort: the eligible person with the fewest shifts so far wins, and ties go to whoever was assigned longest ago, with never-assigned people first. That second key is the trick: without it, the tie-break falls back to list order and the same name gets picked again and again.</p>
+
+    <p>Here is the picking function from <code>rota.py</code>, unchanged:</p>
+
+    <pre><code>def _eligible(person: RotaPerson, day: date, counts: dict[str, int]) -&gt; bool:
+    if day in person.unavailable:
+        return False
+    if person.max_shifts is not None and counts[person.id] &gt;= person.max_shifts:
+        return False
+    return True
+
+
+def _pick(
+    people: Sequence[RotaPerson],
+    day: date,
+    counts: dict[str, int],
+    last_index: dict[str, int | None],
+    today: set[str],
+) -&gt; tuple[RotaPerson | None, str | None]:
+    candidates = [p for p in people if _eligible(p, day, counts) and p.id not in today]
+    if not candidates:
+        # Relax the one-shift-a-day preference before leaving a slot empty.
+        candidates = [p for p in people if _eligible(p, day, counts)]
+    if not candidates:
+        return None, _shortfall_reason(people, day, counts)
+
+    def sort_key(person: RotaPerson) -&gt; tuple[int, int, int]:
+        previous = last_index[person.id]
+        return (counts[person.id], -1 if previous is None else previous, person.index)
+
+    return min(candidates, key=sort_key), None</code></pre>
+
+    <p>Read the <code>today</code> set and the fallback line together: nobody covers two slots on the same day <em>unless</em> there is no other choice. The preference is relaxed before a slot is abandoned, so a two-person team still covers a two-slot day. Only when every candidate is away or at their cap does <code>_pick</code> return <code>None</code>, and then <code>_shortfall_reason()</code> names the cause in words the team can act on: <em>everyone is unavailable on this day</em>, <em>every shift limit has been reached</em>, or <em>everyone left is either away or at their shift limit</em>.</p>
+
+    <p>The rest is deliberately unglamorous. <code>build_roster()</code> walks the range a day at a time, skips weekdays that were not selected (so a Mon&ndash;Fri rota never charges anyone for a Saturday), and caps the range at 366 days and slots at 24 per day so a typo cannot ask for a thousand rows. It returns the scheduled days, a flat list of assignments, and a report with <code>shifts</code>, <code>max_shifts</code>, <code>remaining</code> and <code>share</code> per person plus the overall <code>spread</code> &mdash; the gap between busiest and lightest.</p>
+
+    <p>The demo above is the whole engine in one screen: four people, seven days, a spread of 1. Dev has one shift against two for everyone else &mdash; in a seven-slot week somebody has to be short, and the report says so instead of hiding it.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>a8b98af</code>, <em>feat(fullstack-mix): add rota-planner for fair on-call scheduling (#56)</em>. There is no CHANGELOG in this repository, so the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A deterministic engine.</strong> <code>rota.py</code> holds the scheduler, weekday and date normalisers, and the fairness report. Same input, same output, every run.</li>
+      <li><strong>A real store.</strong> <code>store.py</code> keeps the team and the days away in SQLite, with slug ids (<code>Asha Rao</code> becomes <code>asha-rao</code>), a <code>409</code> for a duplicate name instead of a silent second row, cascade delete, and persistence across a reopen when you point <code>ROTA_PLANNER_DB</code> at a file.</li>
+      <li><strong>A stdlib HTTP layer.</strong> <code>app.py</code> is a router and static server on port 8014, serving the API and the front end from one origin, with JSON errors: <code>400</code>, <code>404</code>, <code>405</code>, <code>409</code> and <code>422</code> carrying a readable message for a blank name, a non-ISO date, a backwards range or an empty weekday set.</li>
+      <li><strong>A client with no build step.</strong> Vanilla HTML, CSS and JS to manage the team, mark days away and read the rota.</li>
+      <li><strong>106 pytest tests.</strong> Engine, store and every route, including end-to-end tests that boot a real server on an ephemeral port to check the round trip and static file serving.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/rota-planner-fair-oncall-scheduling-tests.png" width="676" height="1173" loading="lazy"
+           alt="Terminal showing python -m pytest -v in fullstack-mix/rota-planner/server: the session collects 106 items, then names passing tests for the health route, person creation and its 422, 409 and 400 rejections, days away, roster planning by POST and query string, backwards ranges, path traversal, the live-server round trip, date and weekday parsing, round-robin balance, determinism, days away being skipped, caps including zero, same-day doubles, shortfall reasons, store slug ids, duplicate names, cascade delete and persistence across a reopen, ending with 106 passed in 3.05s.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>fullstack-mix/rota-planner/server</code> &mdash; 106 tests collected, 106 passed.</figcaption>
+    </figure>
+
+    <p>Run <code>python server/example.py</code> to walk the engine with no socket involved, or <code>python server/app.py</code> and open <code>127.0.0.1:8014</code>.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>None of this exists in the repository yet:</p>
+
+    <ul>
+      <li>Fairness-aware swap suggestions, so someone who drew two Saturdays is offered a trade.</li>
+      <li>Public holidays as a first-class concept, instead of marking them away person by person.</li>
+      <li>iCalendar export, so the rota lands in the calendar the team already opens.</li>
+      <li>Historical load carry-over, so last month&rsquo;s imbalance counts against this month&rsquo;s rota.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A rota is not fair because everyone agreed it was fair in a meeting. It is fair when the load is counted, the tie-break is written down, days away are respected before the name is drawn, and the leftover imbalance is printed next to the schedule instead of discovered in February. The scheduler is a few dozen lines of sorting logic; the value is that they run the same way every week.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/fullstack-mix/rota-planner">daily-dev-workspace/fullstack-mix/rota-planner</a>. Clone it, run <code>python server/example.py</code> to see a week planned, then <code>python -m pytest -q</code> in <code>server/</code> to watch the 106 cases pass. If you find a team shape it schedules badly, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
