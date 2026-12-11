@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Migration Runner Broke on a Semicolon Inside a String</title>
+<meta name="description" content="A standard-library Python SQL splitter that keeps semicolons inside strings, comments and PostgreSQL $tag$ bodies where they belong. 91 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/sql-splitter-dialect-aware-statements-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Migration Runner Broke on a Semicolon Inside a String">
+<meta property="og:description" content="A standard-library Python SQL splitter that keeps semicolons inside strings, comments and PostgreSQL $tag$ bodies where they belong. 91 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/sql-splitter-dialect-aware-statements-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/sql-splitter-dialect-aware-statements-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1234">
+<meta property="og:image:alt" content="Terminal output of python example.py for sql-splitter: a PostgreSQL migration is split into five statements with their line numbers, character counts and terminator flags, including a CREATE FUNCTION whose body keeps its own semicolons and an INSERT whose string literal contains a semicolon; the same script split with str.split gives nine pieces including half a function body and a dangling comment; offsets are shown for the first three statements; and an unterminated string literal is reported at line 2, column 8 with position 17.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-11">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Migration Runner Broke on a Semicolon Inside a String",
+  "description": "A standard-library Python SQL splitter that keeps semicolons inside strings, comments and PostgreSQL $tag$ bodies where they belong. 91 tests.",
+  "datePublished": "2026-12-11",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/sql-splitter-dialect-aware-statements-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Migration Runner Broke on a Semicolon Inside a String</h1>
+    <p class="meta"><time datetime="2026-12-11">11 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/sql-splitter-dialect-aware-statements-python-demo.png" width="676" height="617" loading="eager"
+           alt="Terminal output of python example.py in python/sql-splitter: a PostgreSQL migration is split into five statements listed with line number, character count and terminator, where statement three is a CREATE FUNCTION whose body keeps its own semicolons and statement four is an INSERT whose string literal contains a semicolon. Below that the same script split with str.split shows nine pieces instead of five, including half a function body and a dangling comment. Then offsets are printed for the first three statements, and a broken script reports an unterminated string literal at line 2, column 8, position 17.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/sql-splitter</code> &mdash; five statements against nine naive pieces, captured from the actual run.</figcaption>
+    </figure>
+
+    <p>It passes on your laptop. The migration file is small, the tables are simple, and nothing in it happens to contain a semicolon that is not a statement terminator. Then the same file reaches a database with a <code>DEFAULT 'n/a; pending'</code> in it, and the runner sends half a <code>CREATE TABLE</code>, gets a syntax error pointing at line 9, and leaves you reading a stack trace about a column that plainly exists.</p>
+
+    <p>That is the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: <code>sql-splitter</code>, a single standard-library Python module that turns a SQL script into statements without ever splitting on a semicolon that belongs to a string, a comment or a function body.</p>
+
+    <h2>The problem: <code>str.split(";")</code> is a parser that lies</h2>
+
+    <p>Splitting a script on semicolons is the obvious first version of every migration runner, and it is wrong in three separate ways at once. A semicolon inside a quoted default value splits a statement in the middle of a string literal. A semicolon inside a <code>--</code> comment or a <code>/* */</code> block leaves a fragment that begins with a comment and reads as a statement of its own. And a PostgreSQL function written in <code>$tag$</code> quoting is <em>supposed</em> to contain semicolons, so the naive splitter cuts one function into a dozen fragments that each fail alone.</p>
+
+    <p>What makes it survive review is that the damage is invisible until runtime. The code is four lines long, it reads correctly, and it works on every script that has no awkward literals in it. The bug lives in the data, not in the logic, so a test suite built from tidy examples will never catch it.</p>
+
+    <h2>How it works: one pass, five kinds of segment</h2>
+
+    <p><code>sql_splitter.py</code> is 427 lines, standard library only. The scanner walks the source once and cuts it into contiguous, non-overlapping segments &mdash; whitespace, comment, string, code, terminator &mdash; so every character of the original lands in exactly one segment and the pieces can be reassembled into the exact input.</p>
+
+    <p>The PostgreSQL dollar-quote branch is the clearest example of why the segment types matter. A dollar-quoted body opens with <code>$$</code> or <code>$tag$</code> and runs until the same tag appears again; everything between is one string segment, semicolons included:</p>
+
+    <pre><code>        if char == "$" and dialect == "postgres":
+            tag = _DOLLAR_TAG_RE.match(source, index)
+            if tag is not None:
+                close = source.find(tag.group(0), tag.end())
+                if close &lt; 0:
+                    raise SqlError(
+                        "unterminated dollar-quoted string", index, source
+                    )
+                end = close + len(tag.group(0))
+                segments.append((_STRING, index, end))
+                index = end
+                continue
+            # ``$1`` or a lone ``$``: ordinary code.
+            segments.append((_CODE, index, index + 1))
+            index += 1
+            continue</code></pre>
+
+    <p>Two details in those fourteen lines carry most of the design. The first is the fall-through: a <code>$</code> that is not a dollar quote &mdash; a <code>$1</code> bind parameter, or a stray character &mdash; is emitted as ordinary code one character wide, so the scanner never has to guess. The second is that a tag with no closing partner raises <code>SqlError</code> at the exact offset where the construct opened, instead of silently returning the rest of the file as one enormous statement.</p>
+
+    <p>After scanning, <code>split()</code> accumulates segments until it meets a terminator, builds a <code>Statement</code>, and starts again. The build step is where <code>strip_comments</code> applies: a comment becomes a <em>single space</em>, not nothing, so <code>1/*x*/+2</code> comes out as <code>1 +2</code> and two tokens are never glued into one. Each statement keeps <code>sql</code>, <code>start</code>, <code>end</code>, <code>line</code> and a <code>terminated</code> flag, so a failure can be reported against the line of the original file rather than the line of a fragment.</p>
+
+    <h2>Four dialects, one scanner</h2>
+
+    <p><code>generic</code> handles single quotes, double quotes, backticks, <code>--</code> and <code>/* */</code>. <code>mysql</code> adds <code>#</code> comments and backslash escapes, and treats block comments as flat. <code>postgres</code> adds <code>$tag$</code> bodies and nested block comments. <code>tsql</code> adds <code>[bracketed]</code> identifiers and <code>GO</code> batches, which end a statement only when <code>GO</code> is the first thing on its line &mdash; matching sqlcmd &mdash; and which deliberately ignore the <code>GO 5</code> repeat count, because that is a client instruction and not part of the script. Every dialect also accepts a doubled delimiter as an escape: <code>'It''s'</code>, <code>"a""b"</code>, <code>[a]]b]</code>.</p>
+
+    <p>The README ends with a limits section rather than a feature list, and it is the part worth reading first: <code>E'…'</code> escape strings are not given backslash semantics, a bare <code>--</code> always starts a comment even where MySQL would want whitespace after it, and <code>DELIMITER</code> is not handled. Splitting is lexical: it does not validate syntax, resolve names or understand a <code>BEGIN … END</code> block with no quoted body.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>5abc179</code>, <em>feat(python): add sql-splitter for dialect-aware SQL statement splitting</em> &mdash; 678 lines across five files. There is no CHANGELOG, so the commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>Four dialects</strong> behind one keyword argument, with the quoting, comment and separator rules documented in a table in both the README and the module docstring.</li>
+      <li><strong>Positions on every statement</strong> &mdash; <code>start</code>, <code>end</code>, 1-based <code>line</code> counted on <code>\n</code> so CRLF files are fine, and a <code>terminated</code> flag for the last statement that usually is not.</li>
+      <li><strong>Errors with coordinates.</strong> <code>SqlError</code> carries <code>position</code>, <code>line</code>, <code>column</code> and <code>message</code>, and arguments are validated before the scan, so a bad dialect is reported even for a script that would fail to parse anyway.</li>
+      <li><strong>No empty statements.</strong> A chunk holding only whitespace and comments is dropped, so <code>";;;"</code>, a trailing <code>;</code> and a closing <code>-- done</code> line never produce a phantom entry.</li>
+      <li><strong>91 pytest tests</strong> across <code>test_split.py</code>, <code>test_dialects.py</code>, <code>test_errors.py</code> and <code>test_docstrings.py</code>, the last of which runs the docstring examples as tests.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/sql-splitter-dialect-aware-statements-python-tests.png" width="676" height="130" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/sql-splitter: two progress lines of passing test dots marked 79 percent and 100 percent, followed by the summary line 91 passed in 0.28s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/sql-splitter</code> &mdash; 91 tests, all passing.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>None of this exists in the repository yet:</p>
+
+    <ul>
+      <li>A <code>DELIMITER</code> pre-pass, so stored procedures written for the mysql client can be split as they were written.</li>
+      <li>Oracle&rsquo;s bare <code>/</code> line and SQL Server&rsquo;s <code>:r</code> include as optional separators, off by default.</li>
+      <li>A streaming interface that accepts a file object and yields statements, for migrations too large to hold in memory.</li>
+      <li>Byte-offset variants of <code>start</code> and <code>end</code>, for callers on encoded files.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>The splitter is the least glamorous part of a migration runner and the one that decides whether the runner is correct. Pattern matching is not a parser &mdash; this module will not tell you a statement is valid SQL &mdash; but one pass that knows where quotes, comments and dollar bodies begin and end is the difference between reporting an error on line 2, column 8 and reporting a syntax error somewhere in the middle of a function you did not write.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/sql-splitter">daily-dev-workspace/python/sql-splitter</a>. Clone it, run <code>python example.py</code> to watch a migration come out as five statements instead of nine fragments, then <code>python -m pytest -q</code> to see the 91 cases pass. If your stack has a dialect rule the scanner gets wrong, open an issue with the script that breaks it. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
