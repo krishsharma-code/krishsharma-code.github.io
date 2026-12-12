@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Event Page Says Sold Out While Three Seats Are Still Held</title>
+<meta name="description" content="A standard-library Python RSVP engine: seats held for minutes, a strictly queue-ordered waitlist, and expired holds handed to the front of the line.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/rsvp-waitlist-held-seats-queue-promotion-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Event Page Says Sold Out While Three Seats Are Still Held">
+<meta property="og:description" content="A standard-library Python RSVP engine: seats held for minutes, a strictly queue-ordered waitlist, and expired holds handed to the front of the line.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/rsvp-waitlist-held-seats-queue-promotion-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/rsvp-waitlist-held-seats-queue-promotion-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1238">
+<meta property="og:image:alt" content="Terminal output of python server/example.py in fullstack-mix/rsvp-waitlist: five guests ask for three seats, so Priya, Rahul and Sam each hold a seat until 12:10 while Aisha and Vikram are waitlisted first and second. Priya and Rahul claim their seats and become confirmed. At 12:12 the script reports that Sam's hold ran out and Aisha was promoted, leaving Sam cancelled with reason hold_expired and Aisha pending until 12:22. At 12:13 Rahul cancels, Vikram moves up and takes a fresh hold until 12:23, and lowering the capacity to 2 leaves the event overbooked by 1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-12">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Event Page Says Sold Out While Three Seats Are Still Held",
+  "description": "A standard-library Python RSVP engine: seats held for minutes, a strictly queue-ordered waitlist, and expired holds handed to the front of the line.",
+  "datePublished": "2026-12-12",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/rsvp-waitlist-held-seats-queue-promotion-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Event Page Says Sold Out While Three Seats Are Still Held</h1>
+    <p class="meta"><time datetime="2026-12-12">12 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/rsvp-waitlist-held-seats-queue-promotion-python-demo.png" width="676" height="619" loading="eager"
+           alt="Terminal output of python server/example.py in fullstack-mix/rsvp-waitlist. Five people ask for three seats: Priya Nair, Rahul Verma and Sam Fernandes are pending with a hold until 12:10, and Aisha Khan and Vikram Rao are waitlisted first and second. Priya and Rahul claim and become confirmed. Then the run prints holds that ran out as sam@example.in and promoted from the waitlist as aisha@example.in, after which Sam is cancelled with reason hold_expired and Aisha is pending until 12:22 while Vikram moves to waitlist position one. Rahul then cancels, Vikram takes a fresh hold until 12:23, and lowering the capacity to 2 reports overbooked by 1.">
+      <figcaption>Real output of <code>python server/example.py</code> in <code>fullstack-mix/rsvp-waitlist</code> &mdash; a hold expires, the seat goes to the front of the queue, and a cancellation moves the line up, captured from the actual run.</figcaption>
+    </figure>
+
+    <p>An event with thirty seats fills up in an afternoon. Then the day arrives and fourteen people are standing in the doorway, because a third of the people who clicked reserve never came back to confirm, and their reservations had been counted as seats the whole time. The page was not lying. It was answering a different question than the one the guest asked.</p>
+
+    <p>That gap is the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: <code>rsvp-waitlist</code>, a guest list with held seats and a queue, written against the Python standard library only &mdash; a stdlib HTTP server, SQLite, and vanilla JavaScript, with no framework and no build step.</p>
+
+    <h2>The problem: &ldquo;taken&rdquo; is not one state</h2>
+
+    <p>The obvious build is a counter. Decrement on reserve, increment on cancel, refuse when it reaches zero. It works until two things happen that always happen: somebody reserves and disappears, and somebody asks for a seat that just became free while four other people are also asking.</p>
+
+    <p>The first is a leak. A reservation that nobody claims is indistinguishable from a seat somebody is sitting in, so the list shows full while chairs stand empty, and the organiser fixes it by hand at the door. The second is a fairness bug. When a seat frees up, whoever happens to send the next request gets it, which is usually whoever reloaded the page most recently, not whoever has been waiting longest. And a promotion made with the same clock as an expiring hold can land a guest in a seat that is about to disappear.</p>
+
+    <h2>How it works: settle first, then hand out</h2>
+
+    <p><code>rsvp.py</code> is 333 lines and holds the whole state machine. It is pure &mdash; no storage, no sockets, no clock of its own. Every question is answered from three inputs: the reservations, the capacity, and &ldquo;now&rdquo;. That purity is why the engine&rsquo;s 46 tests need neither a database nor a server.</p>
+
+    <p>Four states carry the model. <code>pending</code> means a seat is held until a timestamp; <code>confirmed</code> means the guest claimed it; <code>waitlisted</code> means no seat yet and a place in line; <code>cancelled</code> means the seat was given up, with <code>reason</code> recording whether the guest did it or the hold ran out. Two rules decide everything else: a seat is taken by a confirmed guest or by a pending guest whose hold has not expired, and free seats go to the waitlist strictly in ticket order, each with a fresh hold.</p>
+
+    <p>The order those two rules are applied in is the whole design. Expiry is settled <em>before</em> seats are handed out, so a hold that has just run out can never be counted as occupied, and a guest promoted in the same pass gets a full window rather than the remains of someone else&rsquo;s:</p>
+
+    <pre><code>    moment = parse_instant(now)
+    deadline = hold_deadline(moment, hold_minutes)
+    plan = [dict(entry) for entry in sorted(
+        entries, key=lambda entry: (entry["seq"], entry["email"])
+    )]
+
+    # 1. A hold that has run out is not a seat.
+    for entry in plan:
+        if entry.get("status") != PENDING:
+            continue
+        until = entry.get("hold_until")
+        if not until or parse_instant(until) &lt;= moment:
+            entry["status"] = CANCELLED
+            entry["hold_until"] = None
+            entry["reason"] = REASON_EXPIRED
+
+    # 2. Free seats go to the front of the queue.
+    taken = sum(1 for entry in plan if _is_holding(entry, moment))
+    for entry in plan:
+        if taken &gt;= capacity:
+            break
+        if entry.get("status") == WAITLISTED:
+            entry["status"] = PENDING
+            entry["hold_until"] = deadline
+            entry["reason"] = None
+            taken += 1
+
+    return plan</code></pre>
+
+    <p>Three details are worth the read. Entries are copied with <code>dict(entry)</code> and the input is never mutated, so the caller decides what to write back and <code>change_report</code> can diff before against after to say who expired and who moved up. The sort is on <code>(seq, email)</code> rather than <code>seq</code> alone, so the order is total even if a ticket number were ever duplicated. And <code>taken</code> is counted once before the promotion loop, so the loop cannot oversell by re-counting as it goes.</p>
+
+    <p><code>store.py</code> is where that plan meets SQLite: two tables, no ORM, and a <code>threading.Lock</code> around the connection. Every write settles the list first and hands on any freed seat in the same transaction that freed it, so nothing on disk waits for someone to look at it. <code>reservations</code> is keyed by <code>(event_id, email)</code>, which is the entire idempotency story &mdash; reserving twice with the same address is one ticket, not two, and e-mail is compared case-insensitively, so <code>Priya@Example.in</code> and <code>priya@example.in</code> are one person. A guest who cancels and comes back gets a new ticket number and joins the back of the line instead of reclaiming the seat they gave up.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The work landed as <code>285d0d6</code>, <em>feat(fullstack-mix): add rsvp-waitlist with held seats and queue-ordered promotion</em>, merged as <code>efa4087</code> &mdash; 3,170 lines across 13 files. There is no CHANGELOG in this repository, so the commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>Holds that expire.</strong> A reservation holds a seat for <code>hold_minutes</code> and must be claimed before then; an abandoned hold becomes a cancellation with reason <code>hold_expired</code>, not a silent block.</li>
+      <li><strong>A real queue.</strong> Waitlist positions are computed and reported per guest, and promotion takes the lowest ticket number first with a fresh hold each time.</li>
+      <li><strong>Reads that settle.</strong> A <code>GET</code> runs the same reconciliation as a write, so the numbers you see are true as of now rather than as of the last write; <code>POST /api/events/&lt;id&gt;/tick</code> does it on demand and reports who moved.</li>
+      <li><strong>Capacity that can move down.</strong> Lowering capacity evicts nobody &mdash; existing holders keep their seats and the event reports itself <code>overbooked</code> until it is back under the limit, while new guests wait.</li>
+      <li><strong>A pinnable clock.</strong> Every call accepts an optional <code>now</code>, which is what makes the tests deterministic and the example a tour rather than a demo you sit through.</li>
+      <li><strong>94 pytest tests</strong> &mdash; 46 on the engine, 26 on the SQLite store, 22 on the HTTP layer &mdash; plus <code>example.py</code>, which runs the whole story with no sockets at all.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/rsvp-waitlist-held-seats-queue-promotion-python-tests.png" width="676" height="124" loading="lazy"
+           alt="Terminal showing python -m pytest -q in fullstack-mix/rsvp-waitlist/server: a progress line of passing test dots marked 76 percent, a second line marked 100 percent, and the summary line 94 passed in 0.61s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>fullstack-mix/rsvp-waitlist/server</code> &mdash; 94 tests, all passing.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>None of this exists in the repository yet:</p>
+
+    <ul>
+      <li><strong>Notifications.</strong> Nothing is sent to anybody. Promotion happens in the database; telling the guest is your job, and there is no mailer in the project.</li>
+      <li><strong>Per-guest claim links.</strong> A claim is an API call with an e-mail in the body. There is no signed token, so there is nothing to put in an e-mail yet.</li>
+      <li><strong>Editable hold length.</strong> <code>PATCH</code> changes capacity only; <code>hold_minutes</code> is fixed when the event is created.</li>
+      <li><strong>Exports and limits.</strong> No CSV of the guest list, and no throttling on the reservation endpoint.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Most oversold events are not a capacity bug. They are a vocabulary bug: the page treats &ldquo;asked for a seat&rdquo; and &ldquo;has a seat&rdquo; as the same word, and then has no way to say &ldquo;this one expired&rdquo; or &ldquo;you are second in line&rdquo;. Four states, one ordered reconciliation pass and a clock you can pin are enough to fix that, and none of it needs a framework.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/fullstack-mix/rsvp-waitlist">daily-dev-workspace/fullstack-mix/rsvp-waitlist</a>. Clone it, run <code>python server/example.py</code> to watch Sam&rsquo;s hold expire and Aisha take the seat, then <code>python server/app.py</code> and open <code>127.0.0.1:8015</code> to click through it, and <code>python -m pytest -q</code> from <code>server/</code> to see the 94 cases pass. If your event has a rule this engine gets wrong &mdash; a family booking two seats on one ticket, a members-only early window &mdash; open an issue with the sequence that breaks it. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
