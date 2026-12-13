@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Debounce Works Until the User Closes the Tab</title>
+<meta name="description" content="One dependency-free ES module for debounce, throttle and per-key debounce: leading/trailing edges, maxWait, flush, cancel and injectable timers.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/debounce-throttle-per-key-scheduling-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Debounce Works Until the User Closes the Tab">
+<meta property="og:description" content="One dependency-free ES module for debounce, throttle and per-key debounce: leading/trailing edges, maxWait, flush, cancel and injectable timers.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/debounce-throttle-per-key-scheduling-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/debounce-throttle-per-key-scheduling-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1510">
+<meta property="og:image:alt" content="Terminal output of a demo script run against debounce-kit.js: nine keystrokes over 400ms with wait=250 produce zero runs while typing and one run after the quiet period; a single leading-plus-trailing call runs once, not twice; wait=500 with maxWait=2000 under a call every 100ms runs at 2000ms and 3400ms; flush on tab hide returns the pending draft; twenty throttle events over 2.4s fire four times at 0, 1000, 2000 and 3000ms; three debounceBy channels settle and prune to size 0; a trailing throw reaches onError and a leading throw reaches the caller; eight bad options raise RangeError or TypeError at creation.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-13">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Debounce Works Until the User Closes the Tab",
+  "description": "One dependency-free ES module for debounce, throttle and per-key debounce: leading/trailing edges, maxWait, flush, cancel and injectable timers.",
+  "datePublished": "2026-12-13",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/debounce-throttle-per-key-scheduling-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Debounce Works Until the User Closes the Tab</h1>
+    <p class="meta"><time datetime="2026-12-13">13 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/debounce-throttle-per-key-scheduling-js-demo.png" width="676" height="755" loading="eager"
+           alt="Terminal output of a demo script run against debounce-kit.js in web-frontend/debounce-kit. Section one: nine keystrokes over 400ms with wait=250 give zero runs while typing, pending=true, then one run with debounce-k and handle.result debounce-k. Section two: leading plus trailing with a single call runs once immediately and still once after 1000ms. Section three: wait=500 with maxWait=2000 under a call every 100ms runs at 2000ms and 3400ms, two runs total. Section four: flush returns the pending draft-v2 and pending becomes false. Section five: twenty throttle events over 2.4s fire four times at 0ms y=10, 1000ms y=90, 2000ms y=170 and 3000ms y=200. Section six: three debounceBy channels report pendingKeys title, slug and body, then three writes and size 0. Section seven: a trailing throw reaches onError as save failed 503 and a leading throw reaches the caller. Section eight: eight invalid options print RangeError and TypeError messages at creation.">
+      <figcaption>Real output of <code>node demo.mjs</code> run against <code>web-frontend/debounce-kit/debounce-kit.js</code> &mdash; every scheduler driven by a fake clock, so no test sleeps and no run differs.</figcaption>
+    </figure>
+
+    <p>Every front-end codebase has the same five lines somewhere. A timer, a <code>clearTimeout</code>, a wrapped function, done. It survives review because it looks finished, and it stays in production until the day a user types a query, changes their mind, closes the tab &mdash; and the save that was waiting on that timer never happens.</p>
+
+    <p>I built <code>debounce-kit</code> for my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository because the five lines answer one question and quietly leave five others open. It is one dependency-free ES module, it runs unchanged in a browser, a worker and Node, and it is tested against an injected clock rather than <code>sleep</code>.</p>
+
+    <h2>The problem: the questions the five lines never answer</h2>
+
+    <p>Debouncing is not about waiting. It is about deciding <em>when</em> a function runs, and that decision has edges nobody writes down until they are bitten by them.</p>
+
+    <p>Should the first keystroke run immediately, so the search box feels alive, or wait for the burst to end? If the user never stops typing, does the save ever happen? When the tab is hidden, how do you force the pending write out? What happens when the function throws from inside a timer, where nothing can catch it? And in a form with eight fields, do you create eight debouncers by hand, or one that keeps a quiet period per field?</p>
+
+    <p>Each of those has a wrong answer that looks right. <code>leading: true</code> plus a trailing call, written naively, fires twice for a single keystroke. A <code>maxWait</code> implemented as a second timer restarted on every call is not a <code>maxWait</code> at all &mdash; it can be postponed forever. A per-field map that never prunes accumulates one closure per field ever touched, which is a slow leak with no error to point at.</p>
+
+    <h2>How it works: three schedulers over one state machine</h2>
+
+    <p>The module exports three functions. <code>debounce(fn, { wait })</code> runs once, <code>wait</code> milliseconds after the last call in a burst &mdash; search-as-you-type, resize, autosave. <code>throttle(fn, { wait })</code> runs at most once per window on a fixed cadence, which is what a scroll handler wants. <code>debounceBy(fn, { wait, key })</code> keeps one independent quiet period per key, so a multi-field form saves each field on its own schedule.</p>
+
+    <p>Throttle is deliberately not debounce with <code>maxWait</code>. Debounce's <code>maxWait</code> is a safety valve: it runs at the limit and then waits for the next quiet period, so the cadence drifts with the input. Throttle keeps its windows aligned, which is the difference between a progress bar that moves and one that stutters.</p>
+
+    <p>All three return a callable handle with <code>cancel()</code>, <code>flush()</code> and <code>pending()</code>. Here is the heart of <code>debounce</code>, copied from <code>debounce-kit.js</code>:</p>
+
+    <pre><code>  function debounced(...args) {
+    const now = timers.now();
+
+    if (state === "idle") {
+      state = "waiting";
+      burstStart = now;
+      lastArgs = args;
+
+      if (leading) {
+        trailingPending = false;
+        const value = run(args);
+        armTrailing();
+        if (maxWait !== null) armMax(burstStart + maxWait - now);
+        return value;
+      }
+
+      trailingPending = true;
+      armTrailing();
+      if (maxWait !== null) armMax(burstStart + maxWait - now);
+      return undefined;
+    }
+
+    lastArgs = args;
+    trailingPending = true;
+    armTrailing();
+    if (maxWait !== null &amp;&amp; maxTimer === null) {
+      armMax(burstStart + maxWait - now);
+    }
+    return undefined;
+  }</code></pre>
+
+    <p>Three details carry the behaviour. <code>burstStart</code> is set once, on the first call of a burst, and every <code>maxWait</code> deadline is measured from it &mdash; that is why the demo shows runs at 2,000ms and 3,400ms under a call every 100ms, instead of a deadline that keeps sliding. <code>trailingPending</code> is cleared when a leading edge consumes the arguments, which is what stops a single call from running twice. And the <code>maxTimer === null</code> guard means the max deadline is armed once per window rather than re-armed on every keystroke.</p>
+
+    <p>Errors follow the same split the language does. A leading edge throws to the caller, like any other function. A call made from a timer cannot throw to anyone, so it goes to <code>onError</code>; without one it is rethrown on a fresh task, where the host reports it exactly as it reports an event-listener error. Either way the scheduler settles and stays usable &mdash; the demo's section seven shows the error arriving and <code>pending()</code> still false afterwards.</p>
+
+    <p>And <code>flush()</code> is the tab-close escape hatch:</p>
+
+    <pre><code>document.addEventListener("visibilitychange", () =&gt; {
+  if (document.visibilityState === "hidden") save.flush();
+});</code></pre>
+
+    <p>Two lines that turn a lost draft into a saved one &mdash; the one thing the five-line version cannot offer.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit &mdash; <code>9798493</code>, <em>feat(web-frontend): add debounce-kit for debounce, throttle and per-key scheduling</em> &mdash; lands the module at <code>web-frontend/debounce-kit/</code>. There is no CHANGELOG in this repository; the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>One dependency-free ES module.</strong> <code>debounce-kit.js</code> touches no DOM API and imports nothing, so the same file runs in the browser, in a worker and under <code>node --test</code>.</li>
+      <li><strong>Three schedulers, one contract.</strong> <code>debounce</code>, <code>throttle</code> and <code>debounceBy</code>, each returning <code>handle()</code>, <code>cancel()</code>, <code>flush()</code> and <code>pending()</code>; <code>debounce</code> and <code>throttle</code> also expose a read-only <code>result</code> of the last completed run.</li>
+      <li><strong>Real edge semantics.</strong> <code>leading</code>, <code>trailing</code> and <code>maxWait</code> on both debouncers, with the constructor throwing if both edges are false instead of silently never running.</li>
+      <li><strong>Per-key scheduling that cleans up after itself.</strong> <code>debounceBy</code> adds <code>pendingKeys()</code>, <code>size()</code>, and <code>cancel(key?)</code> / <code>flush(key?)</code>; settled channels are pruned, so a long-lived form does not hold one closure per field ever touched.</li>
+      <li><strong>Injectable timers.</strong> Pass <code>timers: { now, setTimeout, clearTimeout }</code> and the whole thing runs against a fake clock. That is how the suite tests every boundary without sleeping, and why the demo above is deterministic.</li>
+      <li><strong>A browser demo and 27 tests.</strong> <code>index.html</code> wires a search box, a scrolling panel and three self-saving fields so you can watch keystrokes, scroll events and edits collapse into far fewer runs; <code>npm test</code> runs <code>node --test</code> over 27 cases.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/debounce-throttle-per-key-scheduling-js-tests.png" width="676" height="534" loading="lazy"
+           alt="Terminal showing node --test --test-reporter=spec in web-frontend/debounce-kit: 27 passing tests named for the quiet period, timer restart, wait=0, postponed return values, pending, cancel, flush, leading and trailing edges, leading-only and trailing-only windows, maxWait under a continuous burst, throttle cadence and latest arguments, throttle flush and cancel, per-key debounceBy behaviour, leading error propagation, trailing errors routed to onError, option validation and the real clock; ending with tests 27, pass 27, fail 0.">
+      <figcaption>Real output of <code>node --test --test-reporter=spec</code> in <code>web-frontend/debounce-kit</code> &mdash; 27 tests, 27 passing, no dependencies.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A <code>requestAnimationFrame</code> variant of <code>throttle</code> for scroll-linked animation, where a timer is the wrong clock.</li>
+      <li>An AbortSignal option, so a scheduler created for one request can be cancelled by the caller that owns its lifetime.</li>
+      <li>TypeScript declarations generated from the JSDoc already in the source, kept in sync by a test.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A debounce is not a timer. It is a small state machine with a burst start, an edge policy, a deadline and an escape hatch, and every one of those is a decision you have to make whether or not you write it down. Writing it down once, in a module that can be tested against a fake clock, is what turns a bug you feel into a behaviour you can point at.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/debounce-kit">daily-dev-workspace/web-frontend/debounce-kit</a>. Open <code>index.html</code> to watch keystrokes collapse in a browser, run <code>npm test</code> to see the 27 cases pass, and read <code>README.md</code> for the semantics behind them. If you find a burst where the cadence drifts or a pending call that <code>flush()</code> misses, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
