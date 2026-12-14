@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your .gitignore Says build/ — Your Watcher Still Sees build/bundle.js</title>
+<meta name="description" content="A standard-library Python matcher that reproduces git's real .gitignore rules and names the deciding line — 48 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/gitignore-rules-git-parity-pattern-matching-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your .gitignore Says build/ — Your Watcher Still Sees build/bundle.js">
+<meta property="og:description" content="A standard-library Python matcher that reproduces git's real .gitignore rules and names the deciding line — 48 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/gitignore-rules-git-parity-pattern-matching-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/gitignore-rules-git-parity-pattern-matching-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1326">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/gitignore-rules: eleven parsed patterns are listed with their line numbers, showing build/ and dist/ as directory-only rules matched at any depth, logs/* as anchored and **/*.bak as anchored, plus the re-includes !.env.example and !logs/sample/. Below that fourteen paths are decided one by one with a dir flag, an ignored verdict and the deciding line, where build/bundle.js and node_modules/react/index.js are ignored by an ignored parent directory, app/__pycache__/mod.cpython-312.pyc by line 10, .env.example re-included by line 14, logs/sample/reference.log kept, and src/build ignored by line 3 because build/ matches at any depth. The last sections filter a list of paths into kept and dropped and print logs/* + !logs/sample/ giving False against logs/ + !logs/sample/ giving True.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-14">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your .gitignore Says build/ — Your Watcher Still Sees build/bundle.js",
+  "description": "A standard-library Python matcher that reproduces git's real .gitignore rules and names the deciding line — 48 passing tests.",
+  "datePublished": "2026-12-14",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/gitignore-rules-git-parity-pattern-matching-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your .gitignore Says build/ — Your Watcher Still Sees build/bundle.js</h1>
+    <p class="meta"><time datetime="2026-12-14">14 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/gitignore-rules-git-parity-pattern-matching-python-demo.png" width="676" height="663" loading="eager"
+           alt="Terminal output of python example.py in python/gitignore-rules. Eleven parsed patterns are printed with their line numbers and scopes: build/, dist/, *.egg-info/, node_modules/ and __pycache__/ as directory-only rules at any depth, *.py[cod] at any depth, .env ignored with !.env.example re-included, logs/* anchored and !logs/sample/ re-included for directories only, and **/*.bak anchored. Fourteen paths are then decided with a directory flag, an ignored verdict and the deciding rule: build/bundle.js, dist/pkg-1.0.tar.gz, mypkg.egg-info/PKG-INFO and node_modules/react/index.js are ignored by an ignored parent directory; app/__pycache__/mod.cpython-312.pyc by line 10; .env by line 13; .env.example re-included by line 14; logs/debug.log by line 17; logs/sample/reference.log kept; src/legacy/config.bak by line 21; and src/build ignored by line 3 because build/ matches at any depth. A filtering section keeps src/app/main.py and docs/guide.md and drops app/__pycache__/x.pyc and dist/app.js. The final section prints logs/* plus !logs/sample/ giving False and logs/ plus !logs/sample/ giving True.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/gitignore-rules</code> &mdash; eleven patterns, fourteen decisions, and the two negations that behave differently, captured from the actual run.</figcaption>
+    </figure>
+
+    <p>Git ignores your build output. Your file watcher does not. Your deploy script copies it. Your linter walks into it and reports four hundred warnings about minified JavaScript, and the one thing all three tools have in common is that somebody read <code>.gitignore</code>, shrugged, and reached for <code>fnmatch</code>.</p>
+
+    <p>That is the gap the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository closes. <code>gitignore-rules</code> is a single standard-library Python module that answers one question the way git answers it &mdash; is this path ignored? &mdash; and then tells you which line of the ignore file decided.</p>
+
+    <h2>The problem: <code>fnmatch</code> is not git's pattern language</h2>
+
+    <p>The tempting version is a loop over the ignore file calling <code>fnmatch.fnmatch</code> on each path. It is about eight lines and it is wrong in at least five ways that all look correct in review.</p>
+
+    <p>First, depth. Git treats a pattern with no slash as a <em>basename</em> rule, so <code>*.log</code> matches <code>a.log</code> and also <code>deep/nested/a.log</code>. A pattern containing a slash is <em>anchored</em> to the directory holding the ignore file, so <code>doc/frotz</code> must not match <code>a/doc/frotz</code>. <code>fnmatch</code> has no idea which is which.</p>
+
+    <p>Second, directories. <code>build/</code> with a trailing slash means directories only, so a regular file literally named <code>build</code> survives. Third, <code>**</code>: it is a wildcard only when it occupies a whole path segment, and then it means <em>zero</em> or more segments, which is why <code>a/**/b</code> matches <code>a/b</code>. Inside a segment, <code>a**b</code> degrades to a plain <code>*</code> and does not cross a slash.</p>
+
+    <p>Fourth, precedence: the last matching pattern wins, so <code>!keep.log</code> only re-includes something if it comes after the rule that excluded it. Fifth &mdash; and this is the one that bites hardest &mdash; an excluded directory wins over everything inside it. If <code>logs/</code> is ignored, then <code>!logs/sample/</code> cannot rescue <code>logs/sample/reference.log</code>, because git never descends into an excluded directory to reconsider a child.</p>
+
+    <h2>How it works: translate once, then judge parents</h2>
+
+    <p>Each line is parsed into a frozen <code>Rule</code> dataclass carrying <code>pattern</code>, <code>negated</code>, <code>dir_only</code>, <code>anchored</code> and <code>line</code>, and its glob is compiled to a regular expression once, at parse time. Matching is then a scan over the rules that keeps the last hit, which is git's precedence rule expressed as a loop that never breaks early:</p>
+
+    <pre><code>    def decision(self, path, *, is_dir=False, dir_slash=True):
+        """The last rule that matches ``path``, or ``None`` when nothing matches."""
+
+        target = normalize(path)
+        if not target:
+            return None
+        found = None
+        for rule in self._rules:
+            if rule.matches(target, is_dir=is_dir, dir_slash=dir_slash):
+                found = rule
+        return found</code></pre>
+
+    <p>Keeping the rule instead of a boolean is the whole point of the design. <code>decision()</code> is what lets a build tool print <em>ignored by line 17: <code>logs/*</code></em> instead of leaving a developer to bisect a 60-line ignore file by hand, and the demo output above is built entirely from that one method.</p>
+
+    <p>The parent rule lives in <code>is_ignored()</code>. Before judging the path itself, it walks every ancestor and asks whether any of them is ignored, passing <code>dir_slash=False</code> so an ancestor is judged by its own name rather than by the trailing slash git appends to the path being queried. One ancestor that matches a non-negated rule returns <code>True</code> immediately. Pass <code>check_parents=False</code> and you get the plain last-match answer for a single path, which is what a unit test of one pattern usually wants.</p>
+
+    <p>The translation layer handles the rest: character classes that may never match <code>/</code>, a negated class written as <code>[!abc]</code> or <code>[^abc]</code>, escaped markers such as <code>\#foo</code> and <code>\!foo</code>, and trailing spaces &mdash; stripped, unless escaped as <code>foo\ </code>. Nothing is <code>stat</code>ed and nothing is read from disk unless you call <code>from_file()</code>, so the module runs over paths from a tarball, a manifest or a test fixture just as happily as over a working tree.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>9ea4893</code>, <em>feat(python): add gitignore-rules matcher with git-parity tests</em> &mdash; 991 added lines across six files, all additions and no deletions. There is no CHANGELOG, so the commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>The full pattern table</strong> from the README: basename versus anchored, directory-only, <code>**</code> at segment boundaries, <code>?</code>, classes, escapes and trailing spaces.</li>
+      <li><strong>Precedence and parent exclusion</strong> implemented as separate concerns, with <code>check_parents</code> as the switch between them.</li>
+      <li><strong>Explanations, not just verdicts</strong> &mdash; <code>decision()</code> returns the <code>Rule</code>, and every rule knows its source line.</li>
+      <li><strong>List helpers</strong>: <code>filter()</code> keeps the paths that survive, <code>ignored()</code> keeps the ones that do not, plus one-shot <code>is_ignored(path, patterns)</code> and <code>filter_paths()</code> functions for callers that do not want an object.</li>
+      <li><strong>48 pytest tests</strong> covering each row of the table, precedence, the parent-directory gotcha, escapes, Unicode filenames and a realistic Python project ignore file &mdash; with the matcher cross-checked against <code>git check-ignore</code> on roughly a hundred pattern and path pairs.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/gitignore-rules-git-parity-pattern-matching-python-tests.png" width="676" height="93" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/gitignore-rules: one progress line of forty-eight passing test dots marked 100 percent, followed by the summary line 48 passed in 0.07s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/gitignore-rules</code> &mdash; 48 tests, all passing.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>None of this exists in the repository yet:</p>
+
+    <ul>
+      <li>Parsing <code>.git/info/exclude</code> and the global core.excludesFile into one combined matcher, with each rule remembering which file it came from.</li>
+      <li>A <code>git check-ignore</code> parity harness that runs the real binary over a generated matrix of patterns, so the cross-check becomes a test instead of a one-off.</li>
+      <li>An optional case-insensitive mode, for the filesystems where git ignores case.</li>
+      <li>A streaming walker that yields <code>(path, rule)</code> pairs, so a tool can report every ignored file under a directory in one pass.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Ignore files are a small language with sharp edges, and every tool that reads one is quietly writing a second implementation of it. This module is that implementation, done once, tested, and honest about which line it is obeying &mdash; which is worth more than eight lines of <code>fnmatch</code> the first time a nested file gets skipped that git would have committed.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/gitignore-rules">daily-dev-workspace/python/gitignore-rules</a>. Clone it, run <code>python example.py</code> to watch fourteen paths get decided with their reasons, then <code>python -m pytest -q</code> to see the 48 cases pass. If your ignore file has a corner the matcher gets wrong, open an issue with the pattern that breaks it. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
