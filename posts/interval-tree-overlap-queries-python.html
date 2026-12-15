@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Booking Page Says Free — Two Meetings Already Own That Slot</title>
+<meta name="description" content="A standard-library Python interval index for overlap and stabbing queries: half-open ranges, free-slot gaps, covered length, 47 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/interval-tree-overlap-queries-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Booking Page Says Free — Two Meetings Already Own That Slot">
+<meta property="og:description" content="Every scheduler ends up asking what overlaps this range. A pure-Python interval index that answers it in O(log n + k) with half-open ranges, gap finding and overlap unions.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/interval-tree-overlap-queries-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/interval-tree-overlap-queries-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="816">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/interval-tree: eight bookings loaded, the two rooms busy at 10:15, the three bookings colliding with a 13:00 to 15:30 all-hands, the single free window 18:00-19:00 between 09:00 and 19:00, busy time per room of Aurora 4:30:00, Basalt 3:30:00 and Coral 6:00:00, one merged busy block 08:00-18:00, and a cancelled Coral booking leaving only Basalt busy at 11:30">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-15">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Booking Page Says Free — Two Meetings Already Own That Slot",
+  "description": "A standard-library Python interval index for overlap and stabbing queries: half-open ranges, free-slot gaps, covered length, 47 passing tests.",
+  "datePublished": "2026-12-15",
+  "image": "https://krishsharma-code.github.io/assets/img/interval-tree-overlap-queries-python-demo.png",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/interval-tree-overlap-queries-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Booking Page Says Free — Two Meetings Already Own That Slot</h1>
+    <p class="meta"><time datetime="2026-12-15">15 December 2026</time> · Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/interval-tree-overlap-queries-python-demo.png" width="676" height="408" loading="eager"
+           alt="Terminal output of python example.py in python/interval-tree: eight bookings loaded; rooms busy at 10:15 are Aurora 09:00-11:00 and Basalt 09:30-12:00; a 13:00-15:30 all-hands collides with Aurora 13:00-14:30, Basalt 14:00-15:00 and Coral 15:00-18:00; the only free window between 09:00 and 19:00 is 18:00-19:00 at 60 minutes; busy time per room is Aurora 4:30:00, Basalt 3:30:00 and Coral 6:00:00; every booking merges into one 08:00-18:00 block; after cancelling the Coral 11:00-13:00 booking, only Basalt is busy at 11:30.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/interval-tree</code> — a day of room bookings answered six different ways from one index.</figcaption>
+    </figure>
+
+    <p>A booking page tells a user a slot is free. The user books it. Two other meetings are already inside that slot, and nobody finds out until three people open the same door at ten past the hour.</p>
+
+    <p>The bug is rarely in the calendar UI. It is in the check behind it: a loop over every booking, asking whether the requested range overlaps each one. That loop is correct, and it is why the page is slow at 400 bookings and gets rewritten into something clever — and wrong — at 4,000. The usual shortcut, comparing only start times, is exactly what lets a 09:00-11:00 booking hide a 10:15 collision.</p>
+
+    <p>This week I added <code>interval-tree</code> to <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> to answer that question once: a standard-library Python interval index that finds what overlaps a range in logarithmic time instead of scanning everything. No dependencies, no database, no rebuild on write.</p>
+
+    <h2>The problem: overlap is not a start-time comparison</h2>
+
+    <p>Three separate mistakes keep showing up in scheduling code.</p>
+
+    <p><strong>Closed ranges break back-to-back bookings.</strong> Treat a booking as <code>[start, end]</code> and 09:00-10:00 collides with 10:00-11:00 at the single point 10:00, so a valid schedule reports a conflict. Treat it as <code>[start, end)</code> and the two are adjacent — what every calendar and every Python slice already means.</p>
+
+    <p><strong>Comparing starts misses long bookings.</strong> A meeting from 08:00 to noon overlaps a 09:30 query though its start sits outside the window. Correct overlap is two comparisons, not one: <code>a.start &lt; b.end and b.start &lt; a.end</code>.</p>
+
+    <p><strong>Scanning is the only option if nothing is sorted.</strong> With bookings in a plain list, a query touches every record — fine for a demo, painful for a month-long report. And the answer you usually need is the complement, not the list: free windows, covered minutes, merged blocks.</p>
+
+        <h2>How it works: sort once, then skip whole blocks</h2>
+
+    <p>The index keeps intervals sorted by <code>(start, end)</code>, a parallel list of starts for <code>bisect</code>, and a segment tree over the <em>maximum end</em> in each block. A query finds the last interval that could start before the range ends, then skips any block whose highest end cannot reach the query start. Here is the whole query path:</p>
+
+    <pre><code>def _collect(self, limit: int, threshold: Any) -&gt; List[Interval]:
+    """Intervals among the first ``limit`` whose end is greater than ``threshold``.
+
+    Leaves are visited in index order, so the result is already sorted.
+    """
+    self._ensure()
+    if limit &lt;= 0:
+        return []
+    tree = self._max_end
+    size = self._size
+    out: List[Interval] = []
+    stack = [(1, 0, size)]
+    while stack:
+        node, lo, hi = stack.pop()
+        if lo &gt;= limit:
+            continue
+        highest = tree[node]
+        if highest is None or not highest &gt; threshold:
+            continue
+        if hi - lo == 1:
+            out.append(self._items[lo])
+            continue
+        mid = (lo + hi) // 2
+        stack.append((2 * node + 1, mid, hi))
+        stack.append((2 * node, lo, mid))
+    return out
+
+def overlapping(self, start: Any, end: Any = None) -&gt; List[Interval]:
+    """Every interval sharing at least one point with ``[start, end)``."""
+    if end is None:
+        return self.at(start)
+    if not start &lt; end:
+        raise ValueError(f"query needs start &lt; end, got [{start!r}, {end!r})")
+    return self._collect(bisect_left(self._starts, end), start)</code></pre>
+
+    <p>Two lines carry the correctness. <code>bisect_left(self._starts, end)</code> is the limit: anything starting at or after the query's end cannot overlap it. The threshold is the query start: an interval only counts if its end is strictly greater. The half-open convention falls out of those comparisons with no special cases.</p>
+
+    <p>The segment tree is marked stale on insert or remove and rebuilt in one linear pass at the next query, so loading 400 bookings costs one sort and one build, not 400 rebuilds. <code>at(point)</code> is the same walk with <code>bisect_right</code>, so a stabbing query — "who is busy at 10:15" — is not a separate path to get wrong.</p>
+
+    <p>Everything else sits on that primitive. <code>gaps()</code> walks the merged union and reports what it does not cover; <code>covered_length()</code> sums the union rather than the raw list, so two meetings in one hour count once; <code>merge_overlaps(touching=True)</code> yields busy blocks. <code>Interval</code> itself carries <code>overlaps</code>, <code>contains</code>, <code>intersection</code> and <code>clip</code>, so two-interval checks need no tree.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>This week's commit (<code>d9e0b61</code>, <em>feat(python): add interval-tree for overlap and stabbing queries</em>, PR #64) adds <code>python/interval-tree/</code>:</p>
+
+    <ul>
+      <li><strong>One index, both directions.</strong> <code>overlapping(start, end)</code> for ranges, <code>at(point)</code> for stabbing queries, <code>enclosing()</code> for intervals that contain the query.</li>
+      <li><strong>Half-open everywhere.</strong> <code>Interval(5, 5)</code> raises <code>ValueError</code> rather than storing an empty range — silently kept empty ranges breed off-by-one bugs.</li>
+      <li><strong>The complement is included.</strong> <code>gaps()</code> gives free slots, <code>covered_length()</code> gives busy measure with overlaps counted once, and <code>merge_intervals()</code> / <code>find_gaps()</code> do both on a plain list.</li>
+      <li><strong>Any comparable boundary type.</strong> <code>int</code>, <code>float</code>, <code>Decimal</code>, <code>datetime</code>, <code>date</code> and even <code>str</code>, because nothing but <code>&lt;</code>, <code>&lt;=</code> and <code>-</code> is used. Mixing types raises the usual <code>TypeError</code>.</li>
+      <li><strong>Payloads are never compared.</strong> An <code>Interval</code> hashes on its boundaries alone, so a dict record rides along and still works in a set. Duplicate ranges are kept, and <code>remove()</code> reports how many it dropped.</li>
+      <li><strong>47 passing tests.</strong> Half-open boundaries, nested and duplicate intervals, mutation then queries, gaps and merges, four boundary types, and a seeded randomised check of 40 trees against a brute-force scan.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/interval-tree-overlap-queries-python-tests.png" width="676" height="100" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/interval-tree: one line of 47 progress dots ending in 100 percent, followed by the summary line 47 passed in 0.09s.">
+      <figcaption>The suite as it runs in the repo: <code>python -m pytest -q</code> reporting <code>47 passed</code>.</figcaption>
+    </figure>
+
+    <p>That randomised test is the one I would keep: forty generated trees, each queried three ways, each answer checked against a linear scan. A structure that beats a loop is only worth having if it agrees with the loop.</p>
+
+    <p>The demo above uses the module the way a booking system would — a collision check, the only free hour in a ten-hour window, per-room busy time, and a cancellation then a re-query. Every number comes from the tree, not a fixture.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps; none exist in the repo yet:</p>
+
+    <ul>
+      <li>A bulk-load path that builds the sorted arrays in one pass, for year-at-once imports.</li>
+      <li>A deletion-balanced layout, so insert-and-delete workloads avoid the mid-list insert cost.</li>
+      <li>Recurring intervals — a weekly standup as one rule — the shape real calendars hold.</li>
+      <li>A <code>datetime.date</code> example for a leave planner, which the design allows but the demo does not show.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Overlap is two comparisons and one convention: half-open, so touching ranges do not collide, and <code>start &lt; other.end</code> with <code>other.start &lt; end</code>. Speed, gaps and merged blocks follow from running those comparisons against a sorted structure instead of a loop — and it is standard library only, so there is nothing to install.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/interval-tree">daily-dev-workspace/python/interval-tree</a>. Clone it, run <code>python example.py</code>, then <code>python -m pytest -q</code> and read the randomised case — and if your scheduler still double-books a room, open an issue with the two intervals that slip past it.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) — Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">← All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
