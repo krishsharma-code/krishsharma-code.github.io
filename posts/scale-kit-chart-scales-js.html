@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Axis Label Says 0.30000000000000004 — Chart Scales Without a Charting Library</title>
+<meta name="description" content="Dependency-free JavaScript chart scales: linear, log, band and time, with clean 1-2-5 ticks, inversion, clamping and UTC-aligned week ticks. 59 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/scale-kit-chart-scales-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Axis Label Says 0.30000000000000004 — Chart Scales Without a Charting Library">
+<meta property="og:description" content="Four chart scales in one dependency-free ES module: linear, log, band and time, with ticks a person would pick, honest inversion and calendar-aligned UTC ticks.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/scale-kit-chart-scales-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/scale-kit-chart-scales-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="838">
+<meta property="og:image:alt" content="Terminal output of node demo.mjs in web-frontend/scale-kit: revenue extent 640 to 1180, y domain after nice() [0,1200] with ticks 0 to 1200 in steps of 200, a band scale with step 144 and bandwidth 104, bar geometry for Jan to May with pixel heights, a log domain 42 to 2380 with major ticks 100 and 1000 and 16 minor ticks, latency pixels for p50 p95 p99, week ticks from 2024-01-29 to 2024-03-04, the leap day at pixel 637.7, invert(360) returning 2024-02-15, tickStep(0,1,10) of 0.1, and two RangeErrors for a log domain starting at 0 and an unknown band category">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-16">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Axis Label Says 0.30000000000000004 — Chart Scales Without a Charting Library",
+  "description": "Dependency-free JavaScript chart scales: linear, log, band and time, with clean 1-2-5 ticks, inversion, clamping and UTC-aligned week ticks. 59 tests.",
+  "datePublished": "2026-12-16",
+  "image": "https://krishsharma-code.github.io/assets/img/scale-kit-chart-scales-js-demo.png",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/scale-kit-chart-scales-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Axis Label Says 0.30000000000000004 — Chart Scales Without a Charting Library</h1>
+    <p class="meta"><time datetime="2026-12-16">16 December 2026</time> · Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/scale-kit-chart-scales-js-demo.png" width="676" height="419" loading="eager"
+           alt="Terminal output of node demo.mjs in web-frontend/scale-kit: revenue extent [640, 1180]; y domain after nice() is [0,1200] with ticks 0, 200, 400, 600, 800, 1000, 1200; band scale step 144 and bandwidth 104; bar geometry rows for Jan to May giving x, width, y and height; log domain [42, 2380] with major ticks 100 and 1000 and 16 minor ticks; p50 42 ms at y 320.0, p95 610 ms at y 107.9, p99 2380 ms at y 0.0; time window 2024-01-29 to 2024-03-04 with six Monday week ticks; the leap day 2024-02-29 at pixel 637.7; invert(360) returning 2024-02-15; tickStep(0, 1, 10) equal to 0.1; and RangeError messages for a log domain starting at 0 and for the unknown band category Jun.">
+      <figcaption>Real output of <code>node demo.mjs</code> in <code>web-frontend/scale-kit</code> — three chart geometries and two refused inputs, all computed by the module itself.</figcaption>
+    </figure>
+
+    <p>Somewhere on an axis this week, a label read <code>0.30000000000000004</code>. Nobody typed that. It came out of floating-point arithmetic that was never cleaned before it reached the DOM, and it is the same class of bug that puts a <code>NaN</code> in an SVG path when a dataset arrives empty.</p>
+
+    <p>Charts fail in the arithmetic, not in the drawing. So this week I added <code>scale-kit</code> to <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a>: four chart scales — linear, log, band and time — in one dependency-free ES module, with 59 tests behind them.</p>
+
+    <h2>The problem: three bugs that look like design choices</h2>
+
+    <p><strong>Ticks that a human would never choose.</strong> Ask for five ticks across a domain of 0 to 960 and the naive answer is a step of 192, giving 192, 384, 576, 768. Axis labels are supposed to be readable numbers: 1, 2 or 5 times a power of ten.</p>
+
+    <p><strong>Floating-point dust in labels.</strong> Compute ticks as <code>i * 0.1</code> and the third one is <code>0.30000000000000004</code>. Rounding at render time is the usual patch, and it hides the problem instead of removing it — the value is still wrong, and now so is the position it maps to.</p>
+
+    <p><strong>Ranges that run backwards, and empty data.</strong> A y-axis is drawn with <code>range([320, 0])</code> because pixels grow downward. Any hand-written formula that assumes ascending ranges flips the chart, and a domain of <code>[5, 5]</code> — a flat series — divides by zero and paints <code>NaN</code> through every element.</p>
+
+    <p>Each of these is a small arithmetic mistake that survives review because the chart still renders. It just renders wrong.</p>
+
+    <h2>How it works: one tick step, computed once</h2>
+
+    <p>Every axis in the module comes back to the same question: what step should the ticks use? <code>tickStep</code> answers it by looking at the raw step, dropping to its nearest power of ten, and snapping the remainder to 1, 2, 5 or 10 — the thresholds are the geometric midpoints between those factors, so each step is the nearest nice number in ratio, not in absolute distance:</p>
+
+    <pre><code>export function tickStep(start, stop, count = 10) {
+  assertFiniteNumber(start, "start");
+  assertFiniteNumber(stop, "stop");
+  assertPositiveCount(count);
+
+  const span = Math.abs(stop - start);
+  if (span === 0) return 0;
+
+  const raw = span / count;
+  const power = Math.floor(Math.log10(raw));
+  const magnitude = Math.pow(10, power);
+  const error = raw / magnitude;
+
+  let factor;
+  if (error &gt;= SQRT_50) factor = 10;
+  else if (error &gt;= SQRT_10) factor = 5;
+  else if (error &gt;= SQRT_2) factor = 2;
+  else factor = 1;
+
+  return factor * magnitude;
+}</code></pre>
+
+    <p>Everything else sits on that number. <code>tickValues</code> walks the multiples of the step and cleans each one with <code>Math.round(value / step) * step</code> before it is pushed, so an axis says <code>0.3</code> and not <code>0.30000000000000004</code> — the dust is removed at the source, not papered over at the label. <code>linearScale().nice()</code> uses the same step to push the domain outward to the next round boundary, which is why a revenue axis of 0 to 1180 becomes 0 to 1200 with ticks every 200.</p>
+
+    <p>The rest of the module is small, deliberate API. <code>map()</code> takes a value to a pixel and <code>invert()</code> brings a pixel back to a value, so a hover readout needs no separate maths. <code>clamp(true)</code> keeps an off-domain point inside the plot instead of drawing past the edge. <code>logScale()</code> takes equal pixel distances for equal ratios and adds <code>minorTicks()</code> — the 2 to 9 multiples between decades — so a 42 ms request is still visible next to a 2380 ms one. <code>bandScale()</code> gives categories a slot and a <code>bandwidth()</code>, with inner and outer padding, an <code>align()</code> that pins the block to start, centre or end, and <code>round(true)</code> for whole-pixel bars that do not blur. <code>timeScale()</code> and <code>timeTicks()</code> align to the UTC calendar: weeks start on Monday, months and years follow the calendar, so labels do not drift across 28, 30 and 31-day months or a leap day.</p>
+
+    <p>The validation is part of the design, not an afterthought. A domain of strings, a <code>map(undefined)</code>, a log domain containing zero, a duplicate band category, a padding of 1, an inversion of a zero-length range — each throws with the offending value in the message. A degenerate domain of <code>[5, 5]</code> maps to the middle of the range instead of dividing by zero. The one exception is <code>bandScale().invert(pixel)</code>, which returns <code>undefined</code> in a padding gap: a mouse position is data, not a programming error.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>This week's commit (<code>40dde6d</code>, <em>feat(web-frontend): add scale-kit for linear, log, band and time chart scales</em>, PR #65) adds <code>web-frontend/scale-kit/</code>:</p>
+
+    <ul>
+      <li><strong>Four scales, one API.</strong> <code>linearScale()</code>, <code>logScale()</code>, <code>bandScale()</code> and <code>timeScale()</code>, all chainable and all accepting a spec object.</li>
+      <li><strong>Descending domains and ranges, in any combination.</strong> A y-axis is <code>range([320, 0])</code> and nothing special has to happen for it.</li>
+      <li><strong>Clean ticks.</strong> 1-2-5 steps with floating-point dust removed, powers of the base for a log axis, and <code>minorTicks()</code> for base 10.</li>
+      <li><strong>Calendar-aligned time ticks.</strong> <code>timeTicks(start, end, "week")</code> returns Mondays at UTC midnight; an absurd request — more than 2000 ticks — raises a <code>RangeError</code> instead of building a million-element array.</li>
+      <li><strong>Defensive by default.</strong> Every scale throws a <code>TypeError</code> or <code>RangeError</code> naming the value it rejected, and domain and range getters return copies so a caller cannot corrupt a scale in place.</li>
+      <li><strong>A live demo with no library.</strong> <code>index.html</code> draws a bar chart, a log axis and a time axis as plain SVG, every coordinate from the module,.</li>
+      <li><strong>59 tests on <code>node:test</code>.</strong> Tick maths and its thresholds, reversed domains and ranges, clamping, inversion round-trips, degenerate input, a leap-day calendar check and every validation path.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/scale-kit-chart-scales-js-tests.png" width="676" height="203" loading="lazy"
+           alt="Terminal showing npm test in web-frontend/scale-kit: the plan line 1..59, then tests 59, suites 0, pass 59, fail 0, cancelled 0, skipped 0, todo 0 and a duration line.">
+      <figcaption>The suite as it runs in the repo: <code>npm test</code> reporting <code># pass 59</code> and <code># fail 0</code>.</figcaption>
+    </figure>
+
+    <p>The test I would keep is the inversion round-trip: map a value to a pixel, invert it back, and assert you land on the value again — on ascending and descending ranges, clamped and unclamped.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps; none of these exist in the repo yet:</p>
+
+    <ul>
+      <li>Formatting hooks so an axis can hand a tick straight to <code>number-kit</code> without the caller wiring the two together.</li>
+      <li>A time-format helper beside the time scale, since UTC alignment is only half of a readable date axis.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A chart scale does three jobs: map a value to a coordinate, invert a coordinate back to a value, and pick the round numbers to label. Do those three by hand in every component and the bugs are always the same — unreadable steps, floating-point labels, inverted ranges, and <code>NaN</code> from an empty dataset. The fix is not a charting library; it is roughly eight hundred lines of arithmetic that validates its input and throws when it cannot be honest.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/scale-kit">daily-dev-workspace/web-frontend/scale-kit</a>. Clone it, open <code>index.html</code> for the three charts, run <code>npm test</code> for the 59 cases, then point it at your own data — and if an axis of yours still prints sixteen digits, open an issue with the domain and range that produced it.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) — Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">← All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
