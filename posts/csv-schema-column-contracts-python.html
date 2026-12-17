@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your CSV Import Fails on Row 3 — Report All 900 Bad Cells at Once</title>
+<meta name="description" content="A standard-library Python CSV schema: declarative column contracts, one error per bad cell, coerced values and row numbers from the file. 71 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/csv-schema-column-contracts-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your CSV Import Fails on Row 3 — Report All 900 Bad Cells at Once">
+<meta property="og:description" content="Declarative column contracts for tabular data: coercion first, constraints second, one error per bad cell, and row numbers that match the file in your editor.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/csv-schema-column-contracts-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/csv-schema-column-contracts-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1404">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/csv-schema: a strict schema reports 2 of 6 rows valid with five errors, a lenient schema reports 4 of 6 rows valid with three errors, the four passing rows printed as coerced values, three in-memory rows validated one at a time returning amounts in paise, and four machine-readable errors with row, column, code and message">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-17">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your CSV Import Fails on Row 3 — Report All 900 Bad Cells at Once",
+  "description": "A standard-library Python CSV schema: declarative column contracts, one error per bad cell, coerced values and row numbers from the file. 71 tests.",
+  "datePublished": "2026-12-17",
+  "image": "https://krishsharma-code.github.io/assets/img/csv-schema-column-contracts-python-demo.png",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/csv-schema-column-contracts-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your CSV Import Fails on Row 3 — Report All 900 Bad Cells at Once</h1>
+    <p class="meta"><time datetime="2026-12-17">17 December 2026</time> · Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/csv-schema-column-contracts-python-demo.png" width="676" height="702" loading="eager"
+           alt="Terminal output of python example.py in python/csv-schema: the strict schema reports 2 of 6 rows valid with five errors on rows 3, 5, 6 and 7; the lenient schema reports 4 of 6 rows valid with three errors; four passing rows print as coerced values with Decimal amounts and a date object; three in-memory rows validate one at a time and return 75000, 120000 and 9000 paise; and four machine-readable errors print with row, column, code and message.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/csv-schema</code> — the same messy file checked twice, then the errors as JSON-ready rows.</figcaption>
+    </figure>
+
+    <p>Every import feature starts the same way. Read the CSV, call <code>int()</code> on the column, and let the traceback do the reporting. Then a customer uploads a 900-row expense export from their accounting tool and your endpoint answers with a 500 and <code>invalid literal for int() with base 10: '1,234'</code>. They fix that cell, resubmit, and it fails again — one row further down.</p>
+
+    <p>That loop is not a data problem. It is a design problem: the validator stops at the first error, so the person on the other side learns about their file one cell per upload. This week I added <code>csv-schema</code> to <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> to close it — a declarative contract for tabular data that collects every bad cell in one pass and hands back the good rows already coerced, with 71 tests behind it.</p>
+
+    <h2>The problem: three bugs that hide behind a green import</h2>
+
+    <p><strong>Fail-fast validation.</strong> The first wrong cell raises, the request dies, and the response contains one message. A 900-row file with 14 problems becomes 14 round trips, and the person fixing it has no idea how many are left.</p>
+
+    <p><strong>Row numbers that do not match the file.</strong> Count records with <code>enumerate()</code> and your "row 4" is not line 4 in the user's editor the moment one quoted field contains a newline. Now every error message points at the wrong place, which is worse than no message at all.</p>
+
+    <p><strong>Validation on strings, arithmetic on values.</strong> Checking <code>"1,234"</code> with a regex and converting it somewhere else means the rule and the conversion can disagree, and a uniqueness check that only ever saw text treats <code>"7"</code> and <code>"007"</code> as two different invoices.</p>
+
+    <p>Each one survives code review because the import still works on the happy path. It just fails badly on the day someone sends a real spreadsheet.</p>
+
+    <h2>How it works: coerce first, then check the value</h2>
+
+    <p>A schema is a list of columns, and a column is a name plus its rules — type, <code>required</code>, <code>default</code>, <code>choices</code>, <code>pattern</code>, <code>minimum</code>, <code>maximum</code>, <code>unique</code>, and the <code>formats</code> a date column will accept. That is the whole interface. The work happens per cell, in two steps that always run in the same order: convert the text to a Python value, then apply the constraints to that value. Here is the constraint half, exactly as it sits in the module:</p>
+
+<pre><code>    def check(self, value: Any) -&gt; tuple[str, str] | None:
+        """Apply ``choices``, ``pattern``, ``minimum`` and ``maximum``."""
+        choices = self._choices
+        if choices is not None and value not in choices:
+            shown = ", ".join(repr(choice) for choice in choices[:6])
+            if len(choices) &gt; 6:
+                shown += ", ..."
+            return "not_in_choices", f"{value!r} is not one of {shown}"
+        if self._pattern is not None and not self._pattern.search(str(value)):
+            return "pattern", f"{value!r} does not match {self._pattern.pattern!r}"
+        if self.minimum is not None and value &lt; self.minimum:
+            return "too_small", f"{value!r} is below the minimum {self.minimum!r}"
+        if self.maximum is not None and value &gt; self.maximum:
+            return "too_large", f"{value!r} is above the maximum {self.maximum!r}"
+        return None</code></pre>
+
+    <p>Because <code>value</code> is already a <code>Decimal</code>, an <code>int</code> or a <code>date</code> by the time it arrives here, <code>minimum</code> compares numbers and not strings, and <code>choices=(1, 2, 3)</code> works on an <code>int</code> column without any special casing. The function returns a code and a message instead of raising, which is what lets the caller keep walking the row.</p>
+
+    <p>Around that, four decisions do most of the work. A failed coercion skips that cell's constraints, so one cell produces at most one error rather than a cascade. Errors come out in schema order, which is the order a person reads a row. Uniqueness is the only stateful check — the validator keeps a <code>{value: row}</code> ledger per unique column, which is why a <code>Validator</code> is reusable across files with <code>reset()</code> while the one-shot <code>Schema</code> shortcut is not. And only successfully coerced, non-<code>None</code> values enter that ledger, so <code>7</code> and <code>007</code> collide on an integer column while a blank optional cell never does.</p>
+
+    <p>Row numbers come from the file, not from the reader. <code>validate_file</code> numbers each record by the physical line it starts on, so a quoted field with an embedded newline does not shift every number below it. Files are opened as <code>utf-8-sig</code> by default, so a spreadsheet's byte-order mark never becomes part of the first column's name. A missing column is reported once as a header error, not nine hundred times, and <code>extra</code> decides what an undeclared column does: <code>"error"</code> reports it per row, <code>"ignore"</code> drops it, <code>"keep"</code> copies the raw text through. A schema that contradicts itself — duplicate names, an unknown type, <code>formats</code> on a non-date column, a minimum above its maximum — raises at construction, so it fails at import and not on row 900.</p>
+
+    <h2>What's new in this release</h2>
+
+    <p>This week's commit (<code>ea28a17</code>, <em>feat(python): add csv-schema for declarative column contracts</em>, PR #66) adds <code>python/csv-schema/</code>:</p>
+
+    <ul>
+      <li><strong>Seven built-in types plus a callable escape hatch.</strong> <code>str</code>, <code>int</code>, <code>float</code>, <code>decimal</code>, <code>bool</code>, <code>date</code> and <code>datetime</code>, or any function that takes the cell text and raises <code>ValueError</code> to reject it — the demo uses one to turn <code>"1,200"</code> into 120000 paise.</li>
+      <li><strong>One error per bad cell, never a raise.</strong> Every problem lands in a <code>Report</code> with its row, column, code, message and the original value, ready for <code>to_dict()</code> in a 422 response.</li>
+      <li><strong>Report helpers that answer the follow-up questions.</strong> <code>.values</code> for the rows that passed, <code>.invalid_rows</code>, <code>.by_column()</code> to see which column is hurting, and <code>.summary()</code> for a human-readable list.</li>
+      <li><strong>Money as <code>Decimal</code>.</strong> An amount column returns <code>Decimal("1250.50")</code>, not a float that drifts the moment someone adds it to something.</li>
+      <li><strong>Ten error codes, two of them header-level.</strong> <code>missing</code>, <code>blank</code>, <code>invalid_type</code>, <code>not_in_choices</code>, <code>pattern</code>, <code>too_small</code>, <code>too_large</code>, <code>duplicate</code>, <code>unexpected_column</code>, <code>missing_column</code>.</li>
+      <li><strong>71 tests on pytest.</strong> Every type and its rejections, blank versus absent cells, defaults, choices, patterns and bounds, uniqueness across rows and after <code>reset()</code>, all three <code>extra</code> policies, BOM and delimiter handling, and row numbers across a multi-line quoted field.</li>
+      <li><strong>Standard library only.</strong> <code>csv</code>, <code>re</code>, <code>decimal</code> and <code>datetime</code> — nothing to install for the module itself.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/csv-schema-column-contracts-python-tests.png" width="676" height="131" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/csv-schema: a single progress line of 71 passing test dots ending in [100%], then the line 71 passed in 0.04s.">
+      <figcaption>The suite as it runs in the repo: <code>python -m pytest -q</code> reporting <code>71 passed</code>.</figcaption>
+    </figure>
+
+    <p>The test I would keep is the multi-line quoted field: a cell containing a newline, and the assertion that the next bad record still reports the line number the file actually has.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps; none of these exist in the repo yet:</p>
+
+    <ul>
+      <li>A bounded-memory mode that keeps only the error list and row counters, for files too large to hold a full <code>Report</code>.</li>
+      <li>A small CLI so the same schema can gate a data file in CI, the way the tests already gate the module.</li>
+      <li>Cross-column rules — "a refund row cannot be marked paid" — which today need a hand-written pass after validation.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>An import is a conversation with someone else's spreadsheet, and the only useful reply is the complete list of what is wrong with it. Name the columns once, coerce every cell before you judge it, collect one error per cell instead of raising on the first, and number rows the way the file does. Do that and a 900-row upload with 14 problems becomes one response with 14 fixable lines, not fourteen failed attempts.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/csv-schema">daily-dev-workspace/python/csv-schema</a>. Clone it, run <code>python example.py</code> for the two passes over the messy export, run <code>python -m pytest</code> for the 71 cases, then point <code>validate_file</code> at your own worst CSV — and if it finds a cell you did not expect, open an issue with the schema and the row.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) — Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">← All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
