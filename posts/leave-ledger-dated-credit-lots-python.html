@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Leave Balance Says 18 Days &mdash; Six of Them Expire on 31 December</title>
+<meta name="description" content="A stdlib Python leave ledger: dated credit lots, earliest-expiry-first draws, cancellations back to their own lots and a capped year-end carry. 112 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/leave-ledger-dated-credit-lots-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Leave Balance Says 18 Days &mdash; Six of Them Expire on 31 December">
+<meta property="og:description" content="A stdlib Python leave ledger: dated credit lots, earliest-expiry-first draws, cancellations back to their own lots and a capped year-end carry. 112 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/leave-ledger-dated-credit-lots-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/leave-ledger-dated-credit-lots-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="851">
+<meta property="og:image:alt" content="Terminal output of the leave-ledger worked example: four employees with available, pending, approved, lapsed and free day counts, an approved request drawn from three lots expiring 2026-12-31, a refused 13-day request for Rahul Verma, a cancellation that restores 17.93 days, a year-end rollover carrying 12 days and lapsing 5.93, and the same balance at zero on 2027-04-01.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-21">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Leave Balance Says 18 Days — Six of Them Expire on 31 December",
+  "description": "A stdlib Python leave ledger: dated credit lots, earliest-expiry-first draws, cancellations back to their own lots and a capped year-end carry. 112 tests.",
+  "datePublished": "2026-12-21",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/leave-ledger-dated-credit-lots-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Leave Balance Says 18 Days &mdash; Six of Them Expire on 31 December</h1>
+    <p class="meta"><time datetime="2026-12-21">21 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/leave-ledger-dated-credit-lots-demo.png" width="676" height="425" loading="eager"
+           alt="Terminal output of python example.py in fullstack-mix/leave-ledger: a demo team accrued to 2026-12-20 showing Priya Nair with 17.93 available and 4.00 pending, Rahul Verma with 6.79 available and 0.50 pending, Sam Fernandes with 13.12 and Aisha Khan with 14.00; Priya's approved request taking 1.43, 1.50 and 1.07 days from lots 1, 2 and 3 expiring 2026-12-31; a refused 13-day request because Rahul has 6.29 days free and may go 2 negative, then 3 days accepted as pending; a cancellation restoring 17.93 days; a 2026 rollover with leftover 17.93, carried 12, lapsed 5.93 expiring 2027-03-31; and a zero balance with 17.93 lapsed on 2027-04-01.">
+      <figcaption>Real output of <code>python server/example.py</code> in <code>fullstack-mix/leave-ledger</code> &mdash; accrual, an earliest-expiry draw, a refusal, a cancellation and a capped rollover.</figcaption>
+    </figure>
+
+    <p>An HR portal tells you that you have 18 days of leave left. It does not tell you that 6 of those days are gone on 31 December, that 4 more are pending on a request you forgot you filed, or that last year&rsquo;s carry-forward has its own, earlier deadline. One number cannot say any of it, because a single <code>balance</code> column has nowhere to put a date.</p>
+
+    <p>That is the bug I wanted to fix in the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: <code>leave-ledger</code>. A leave balance is not a scalar. It is a pile of dated credit lots, and every question people actually ask &mdash; <em>what am I about to lose?</em>, <em>where did my cancellation go?</em>, <em>how much survives the year end?</em> &mdash; is a question about those lots.</p>
+
+    <h2>The problem: a balance with no dates loses money quietly</h2>
+
+    <p>Take the arithmetic most tools do. Accrual adds 1.5 days on the 1st of each month. A request subtracts. Whatever is left in December is what you have. The number is always right and the answer is always wrong, for three reasons.</p>
+
+    <p>First, expiry. December accrual and January accrual both sit in the same total, so the tool cannot tell you that spending five days in November costs you nothing while spending them in January costs you days you would have lost anyway. Second, cancellation. If a request simply subtracts and a cancel simply adds, the days come back as a fresh, later-expiring credit &mdash; a cancellation silently extends someone&rsquo;s leave. Third, the year end: every real policy caps carry-forward, and a single total either carries too much or nothing at all.</p>
+
+    <h2>How it works: lots, an expiry-first draw, and a cap that lapses the rest</h2>
+
+    <p>The engine lives in <code>server/leave.py</code> as pure functions over plain values &mdash; no sockets, no SQLite, no clock. That is what makes the awkward cases — a mid-month joiner, a half day, a negative balance — cheap to test.</p>
+
+    <p>Three things credit a lot. The monthly accrual credits on the 1st of the month, expiring 31 December of that leave year. A year-end carry-forward credits one more lot in January, expiring after <code>carry_months</code> &mdash; three by default. A manual grant credits whatever HR hands out, with its own expiry. A lot that expires with days still on it lapses and is recorded as a lapse, never quietly folded into next year.</p>
+
+    <p>The heart of it is the draw. It sorts the live lots by expiry, then by credit date, then by id &mdash; a total order, so the same ledger always produces the same answer &mdash; and takes from the front. Here is <code>draw()</code>, unchanged from the repository:</p>
+
+    <pre><code>def draw(lots: Sequence[Lot], need: float, as_of: date) -&gt; tuple[list[Draw], float]:
+    """Spend ``need`` days from the soonest-to-expire lots first.
+
+    Returns the draws and whatever could not be covered (``0.0`` when the
+    balance was enough). It does not raise on a shortfall -- the caller decides
+    whether a negative balance is allowed, and by how much.
+    """
+    if need &lt;= EPS:
+        raise LeaveError("a leave request must take at least half a day")
+    ordered = sorted((lot for lot in lots if lot.live_at(as_of)), key=_draw_order)
+    left = round_days(need)
+    draws: list[Draw] = []
+    for lot in ordered:
+        if left &lt;= EPS:
+            break
+        take = round_days(min(lot.remaining, left))
+        if take &lt;= EPS:
+            continue
+        draws.append(Draw(lot_id=lot.id, days=take, expires_on=lot.expires_on))
+        left = round_days(left - take)
+    return draws, round_days(max(left, 0.0))</code></pre>
+
+    <p>Two details earn their keep. A shortfall is returned, not raised, because whether a negative balance is allowed is a policy question the caller owns; the refusal in the screenshot comes from the store and carries its numbers: <em>Rahul Verma has 6.29 day(s) free (and may go 2 into the negative), so 13 cannot be booked</em>. And every amount passes through <code>round_days()</code>, compared against an epsilon, so a balance built from 1.02s and a half day never fails on a float bit.</p>
+
+    <p>Around that: working days are Monday to Friday minus a holiday calendar, so a Monday-to-Sunday request costs five days, and a half day is a single working date costing 0.5. A mid-month joiner earns the working-day share of the month, so joining on the 31st earns nothing. A pending request reserves headroom but draws nothing; approval moves the days and records which lot paid for what; cancellation puts those days back into their own lots, which is exactly the property a scalar balance cannot have. And at year end, lots expiring 31 December are pooled &mdash; up to <code>carry_cap</code> days become one carry lot, the remainder is written down as lapsed.</p>
+
+    <p><code>server/store.py</code> keeps people, lots, requests, allocations, lapses and rollovers in SQLite, and accrual is keyed on <code>(employee, credit date, source)</code>, so running it twice credits once and a year can be rolled over only once. <code>server/app.py</code> is a stdlib <code>http.server</code> router that serves <code>client/</code> from the same origin, and every endpoint takes an optional <code>as_of=YYYY-MM-DD</code> so any balance can be reproduced on any date.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>8802138</code>, <em>feat(fullstack-mix): add leave-ledger with dated credit lots and capped carry-forward (#70)</em>. There is no CHANGELOG in this repository, so the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A lot engine with a total draw order.</strong> Expiry, then credit date, then id, so two lots sharing an expiry still come out the same way every time.</li>
+      <li><strong>Pro-rata accrual for a mid-month joiner</strong>, measured in working days against the holiday calendar rather than calendar days.</li>
+      <li><strong>An optional overdraft.</strong> A policy may allow <code>max_negative</code> days; anything past it is refused at booking time and again at approval.</li>
+      <li><strong>A year-end rollover with a cap.</strong> Only what <code>carry_cap</code> allows moves into the carry lot; the rest is a recorded lapse, and days that expired earlier in the year are not resurrected.</li>
+      <li><strong>A dependency-free client.</strong> Vanilla HTML, CSS and JS on the same origin, with a <em>Load example</em> button that seeds four people on different policies and an Indian holiday calendar for 2026.</li>
+      <li><strong>112 tests across three files</strong> &mdash; the engine, the ledger on disk and the HTTP surface, including one test that opens a real port.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/leave-ledger-dated-credit-lots-tests.png" width="676" height="1525" loading="lazy"
+           alt="Terminal showing python -m pytest -v in fullstack-mix/leave-ledger/server: collected 112 items, then named tests passing for the health route, board and calendar, 404 and 405 handling, employee creation and its validation errors, an idempotent accrue endpoint, a request-and-approve round trip, overlapping requests, the rollover and grant endpoints, and engine and store tests for date parsing, working days, pro-rata accrual, draw ordering, negative balances, cancellations, rollover caps, lapses and persistence across a reopen, ending with 112 passed.">
+      <figcaption>Real output of <code>python -m pytest --no-header -v</code> in <code>fullstack-mix/leave-ledger/server</code> &mdash; 112 tests collected, 112 passed.</figcaption>
+    </figure>
+
+    <p>Run <code>python server/app.py</code> and the same ledger is served at <code>127.0.0.1:8017</code>; point <code>LEAVE_DB</code> at a file to keep it across restarts.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>Scheduler-driven accrual, since accrual is currently created on demand and a daily cron call is the intended pattern.</li>
+      <li>More than one leave type &mdash; casual, sick and comp-off need a <code>leave_type</code> column on lots and requests, plus a policy per type.</li>
+      <li>Authentication and multi-tenancy. Today it is single-tenant with no accounts, and it expects to sit behind auth you already have.</li>
+      <li>An export of the lapse and allocation trail, so payroll can audit a year without reading SQLite.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Leave is not a number. It is a stack of dated promises, and a tool that flattens them into one integer loses somebody days &mdash; at the year end, on a cancellation, or in a carry-forward cap. Put the date on the credit, spend the soonest-expiring days first, return a cancellation to the lot that paid for it, and write down what lapsed instead of carrying it silently.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/fullstack-mix/leave-ledger">daily-dev-workspace/fullstack-mix/leave-ledger</a>. Clone it, run <code>python server/example.py</code> to walk the engine end to end, then <code>python -m pytest -q</code> inside <code>server/</code> to watch the 112 cases pass. If you find a ledger state it gets wrong, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
