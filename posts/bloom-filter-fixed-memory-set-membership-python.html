@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Million Keys in 1.2 MB: A Bloom Filter That Still Agrees With Itself After a Restart</title>
+<meta name="description" content="A stdlib Python Bloom filter: optimal sizing, blake2b double hashing, union, occupancy estimates, checksummed snapshots and a growing filter. 96 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/bloom-filter-fixed-memory-set-membership-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="One Million Keys in 1.2 MB: A Bloom Filter That Still Agrees With Itself After a Restart">
+<meta property="og:description" content="A stdlib Python Bloom filter: optimal sizing, blake2b double hashing, union, occupancy estimates, checksummed snapshots and a growing filter. 96 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/bloom-filter-fixed-memory-set-membership-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/bloom-filter-set-membership-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1908">
+<meta property="og:image:alt" content="Terminal output of the bloom-filter demo: a sizing table for 10,000 keys at four error targets, one million keys costed at 1.20 MB against 10.89 MB of text, 2,000 members inserted with zero missed, 192 false positives out of 20,000 strangers, 9,423 of 10,000 lookups answered absent without a query, a two-shard union, a checksummed snapshot round trip, a scalable filter growing to seven slices and six input refusals.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-22">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "One Million Keys in 1.2 MB: A Bloom Filter That Still Agrees With Itself After a Restart",
+  "description": "A stdlib Python Bloom filter: optimal sizing, blake2b double hashing, union, occupancy estimates, checksummed snapshots and a growing filter. 96 tests.",
+  "datePublished": "2026-12-22",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/bloom-filter-fixed-memory-set-membership-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>One Million Keys in 1.2 MB: A Bloom Filter That Still Agrees With Itself After a Restart</h1>
+    <p class="meta"><time datetime="2026-12-22">22 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/bloom-filter-set-membership-python-demo.png" width="676" height="954" loading="eager"
+           alt="Terminal output of python example.py in python/bloom-filter: a sizing table showing 10,000 keys cost 47,926 bits at a 10% target up to 191,702 bits at 0.01%; one million keys at 1% needing 9,585,059 bits, 1,198,133 bytes and 7 hash functions against 10,888,890 bytes of raw text; 2,000 members inserted with 0 missed and 192 false positives in 20,000 strangers, a measured 0.960% error; 9,423 of 10,000 lookups answered absent with no query; a union of two 500-key shards with a geometry refusal; a 1,233-byte snapshot that round-trips and rejects a flipped bit; a scalable filter growing from 1 to 7 slices across 20,000 keys with a 0.020 error bound; and six parameter refusals.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/bloom-filter</code> &mdash; sizing, measured error rate, the skipped lookups, union, a checksummed snapshot and a growing filter.</figcaption>
+    </figure>
+
+    <p>Most of the questions your database answers are questions it could have refused for free. <em>Does user 99 exist?</em> No. <em>Is this session token in the blocklist?</em> No. <em>Have I already seen this article slug?</em> No. Every one is a round trip to storage for something a few kilobytes of memory could answer in nanoseconds.</p>
+
+    <p>A Bloom filter is the smallest structure that answers that question honestly. It cannot say yes with certainty, but it can say <strong>no</strong> with certainty, and for the traffic that is mostly misses, the no is the only answer that matters. The newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository is <code>python/bloom-filter</code>: a standard-library implementation with optimal sizing, a restart-safe hash, mergeable shards and snapshots you can trust.</p>
+
+    <h2>The problem: the negative lookup is the expensive one</h2>
+
+    <p>Caches handle the hot keys. What they do not handle is the cold, wrong, or hostile ones &mdash; the unknown username in a login form, the deleted post in a sitemap crawl, the order id someone guessed. These lookups miss every time, and each one costs a network hop plus whatever index work the store does before it says <em>not found</em>.</p>
+
+    <p>The usual answers are both unsatisfying. Keep every key in a Python <code>set</code> and you pay about 60 MB per million keys, plus the cost of loading them at boot. Add another cache in front and you have moved the problem, not removed it.</p>
+
+    <p>A Bloom filter takes a third path. You choose the capacity and the error rate up front, and the structure takes exactly that many bits &mdash; no matter how many keys arrive.</p>
+
+    <h2>How it works: bits, two hashes, and arithmetic you do once</h2>
+
+    <p>Sizing is closed-form. For <code>n</code> keys and a target false-positive rate <code>p</code>, the optimal width is <code>m = -n ln p / (ln 2)²</code> bits and the optimal number of hash functions is <code>k = (m/n) ln 2</code>. The module exposes that as <code>plan()</code>, which returns the geometry without allocating a filter &mdash; the cheap way to price a design before you commit to it:</p>
+
+    <pre><code>def plan(expected_items: int, false_positive_rate: float) -&gt; Plan:
+    n = _check_count(expected_items, "expected_items")
+    p = _check_rate(false_positive_rate, "false_positive_rate")
+    bits = max(1, math.ceil(-(n * math.log(p)) / _LN2_SQ))
+    hashes = max(1, round((bits / n) * _LN2))
+    return Plan(n, p, bits, hashes)</code></pre>
+
+    <p>Adding a key sets <code>k</code> bits; membership means all <code>k</code> are set. That is the whole algorithm, and it explains the asymmetry: a key that was never added can still land on bits other keys set, which is the false positive, but a key that <em>was</em> added always has all its bits set, which is why there are no false negatives.</p>
+
+    <p>The detail that makes this implementation different from a textbook one is the hashing. Python randomises string hashes per process, so a filter built on <code>hash()</code> disagrees with itself after a restart and a saved snapshot becomes worthless. This module derives all <code>k</code> positions from one 128-bit <code>blake2b</code> digest using Kirsch&ndash;Mitzenmacher double hashing &mdash; one hash per key, not <code>k</code>:</p>
+
+    <pre><code>def _positions(key: bytes, bits: int, hashes: int) -&gt; list[int]:
+    digest = hashlib.blake2b(key, digest_size=16, person=b"bloom-filter").digest()
+    h1, h2 = struct.unpack("&gt;QQ", digest)
+    h2 |= 1  # odd step visits every slot when bits is a power of two
+    return [(h1 + index * h2) % bits for index in range(hashes)]</code></pre>
+
+    <p>The demo measures the result rather than asserting it. Ten thousand keys at a 1% target cost 95,851 bits &mdash; 11,982 bytes, 7 hashes, 9.59 bits per key. A million keys cost 1.20 MB, against 10.89 MB to hold the same keys as text: 9.1&times; smaller, and a fixed cost that never grows. Measured against 20,000 strangers, 192 came back positive &mdash; 0.960% against a 1.000% design &mdash; with zero of the 2,000 real members missed. And in the lookup pattern the filter exists for, 9,423 of 10,000 queries were answered <em>absent</em> without touching a store at all.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>d0d40e7</code>, <em>feat(python): add bloom-filter for fixed-memory set membership (#71)</em>. There is no CHANGELOG in this repository, so the conventional commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>Sizing you can price before you build.</strong> <code>plan(n, p)</code> returns bits, hashes and bytes, so a capacity decision is a one-line calculation instead of a benchmark.</li>
+      <li><strong>Restart-safe hashing.</strong> <code>blake2b</code> with a personalisation string, split into two 64-bit halves and combined as <code>h1 + i*h2</code>.</li>
+      <li><strong>Union that refuses bad merges.</strong> Two filters sized differently map the same key to different bits, so <code>union()</code> raises rather than silently dropping keys; matching shards merge cleanly, 500 + 500 keys into one filter.</li>
+      <li><strong>Occupancy estimates.</strong> <code>bits_set</code> is maintained incrementally, so <code>estimated_items</code> and <code>estimated_false_positive_rate</code> stay O(1) and tell you when the filter has drifted past its design point.</li>
+      <li><strong>Checksummed snapshots.</strong> <code>to_bytes()</code> writes a <code>BLM1</code> magic marker, the geometry and a <code>blake2b</code> digest; <code>from_bytes()</code> rejects a truncated or corrupted blob instead of answering wrongly.</li>
+      <li><strong>A filter that grows.</strong> <code>ScalableBloomFilter</code> stacks slices of doubling capacity and halving error, holding the total under <code>initial_false_positive_rate / (1 - ratio)</code> &mdash; 2% by default &mdash; however many keys arrive.</li>
+      <li><strong>96 tests plus doctests, and a deterministic demo.</strong> Every key in <code>example.py</code> comes from a fixed pattern, so the numbers above are identical on every machine.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/bloom-filter-set-membership-python-tests.png" width="676" height="118" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/bloom-filter: two progress lines of dots ending at 75% and 100%, then the summary line 96 passed in 0.58s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/bloom-filter</code> &mdash; 96 passed.</figcaption>
+    </figure>
+
+    <p>The suite covers the sizing formulas, every parameter refusal, no false negatives across 5,000 keys, a measured error rate under the design target, <code>str</code>/<code>bytes</code> key equivalence, a subprocess check that the bits are identical under two <code>PYTHONHASHSEED</code> values, union and its geometry refusal, snapshot round trips and checksum failures, and the scalable filter&rsquo;s slice growth against its error bound.</p>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>Two limits are designed in, not bugs. There are no deletes: clearing a key&rsquo;s bits would clear bits other keys share, so a key can only be un-remembered entirely with <code>clear()</code>. And a filter is not thread-safe for writes; concurrent adds need a lock.</p>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A counting filter variant, so deletion becomes possible at the cost of a few bits per slot.</li>
+      <li>An optional write lock around <code>add</code>, for callers that would rather not wrap it themselves.</li>
+      <li>Memory-mapped snapshots, so a large filter can be shared between processes without loading the blob into a bytes object first.</li>
+      <li>A small CLI, so a filter can be built from a file of keys and queried without writing Python.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A Bloom filter is not a cache and it is not a database. It is a cheap, honest veto: a fixed number of bits that answers <em>certainly absent</em> for most of the traffic that was going to miss anyway, and <em>probably present</em> at a rate you chose when you sized it. The two things that make it survive contact with production are the two this module spends its lines on &mdash; a hash that does not change between processes, and a snapshot that refuses to load when it is corrupt.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/bloom-filter">daily-dev-workspace/python/bloom-filter</a>. Clone it, run <code>python example.py</code> to see the sizing table and the measured error rate for yourself, then <code>python -m pytest -q</code> to watch the 96 cases pass. If you find a key it answers wrongly, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
