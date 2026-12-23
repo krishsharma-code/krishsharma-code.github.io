@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arrow Keys That Never Land on a Disabled Row: A Roving Tabindex Core in 356 Lines</title>
+<meta name="description" content="A dependency-free ES module for roving tabindex: disabled skipping, wrap and clamp policies, 2-D grids, RTL arrows and typeahead. 28 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/roving-focus-keyboard-navigation-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Arrow Keys That Never Land on a Disabled Row: A Roving Tabindex Core in 356 Lines">
+<meta property="og:description" content="A dependency-free ES module for roving tabindex: disabled skipping, wrap and clamp policies, 2-D grids, RTL arrows and typeahead. 28 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/roving-focus-keyboard-navigation-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/roving-focus-keyboard-navigation-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="606">
+<meta property="og:image:alt" content="Terminal output of the roving-focus demo: a five-item toolbar with Underline disabled, the usable indexes 0, 1, 3, 4, six arrow/Home/End/PageDown moves that skip the disabled row, four moves inside a 3-column grid including a short last row, and a typeahead jump to Link.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-23">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Arrow Keys That Never Land on a Disabled Row: A Roving Tabindex Core in 356 Lines",
+  "description": "A dependency-free ES module for roving tabindex: disabled skipping, wrap and clamp policies, 2-D grids, RTL arrows and typeahead. 28 passing tests.",
+  "datePublished": "2026-12-23",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/roving-focus-keyboard-navigation-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Arrow Keys That Never Land on a Disabled Row: A Roving Tabindex Core in 356 Lines</h1>
+    <p class="meta"><time datetime="2026-12-23">23 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/roving-focus-keyboard-navigation-js-demo.png" width="676" height="303" loading="eager"
+           alt="Terminal output of node demo.mjs in web-frontend/roving-focus: a five-item toolbar Bold, Italic, Underline (disabled), Strike, Link with usable indexes 0, 1, 3, 4; ArrowRight stepping 0 to 1 to 3 to 4 so the disabled row is skipped; End and Home jumping to 4 and 0; PageDown moving 0 to 4; a 3-column grid where ArrowDown from 1 lands on 4, ArrowRight from 6 stays on 6 and ArrowDown from 5 wraps to 2; and a typeahead query of l landing on Link.">
+      <figcaption>Real output of <code>node demo.mjs</code> in <code>web-frontend/roving-focus</code> &mdash; the disabled row is skipped, Home and End clamp, the grid stays inside its rows, and typeahead jumps straight to Link.</figcaption>
+    </figure>
+
+    <p>Tab into a toolbar and press the right arrow six times. If a disabled button sits in the middle, you feel the bug before you can name it: focus disappears into a control the user cannot use, the screen reader announces nothing, and the next press does nothing. It looks fine in a screenshot and is broken without a mouse.</p>
+
+    <p>That is the problem <code>web-frontend/roving-focus</code> solves. It is the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: 356 lines of dependency-free JavaScript that decide, for a given key press, which item should hold focus next. No DOM, no build step, so the same code runs in the browser and in Node under test.</p>
+
+    <h2>The problem: one tab stop, many items</h2>
+
+    <p>A composite widget &mdash; a listbox, a menu, a toolbar, a tab strip, a grid of dates &mdash; is one thing in the tab order. A keyboard user tabs to it once, then moves inside it with the arrow keys. That contract is roving tabindex: exactly one item carries <code>tabindex="0"</code>, every other item <code>tabindex="-1"</code>, and the arrow keys move that privilege around.</p>
+
+    <p>Describing it takes one sentence; implementing it correctly does not. Six awkward cases show up the moment the widget is real:</p>
+
+    <ul>
+      <li>Disabled items. Focus must step over a dead row rather than land on it.</li>
+      <li>Wrapping. A menu cycles from the last item to the first; a toolbar should stop at its edge.</li>
+      <li>Paging. <code>PageUp</code> and <code>PageDown</code> move a screenful and stop at the ends.</li>
+      <li>Two dimensions. In a calendar, left and right stay inside a row and up and down move between rows &mdash; and the last row is usually short.</li>
+      <li>Right-to-left layouts. In Arabic or Hebrew, the arrow that moves toward the start of the reading order is the other one.</li>
+      <li>Typeahead. Typing <code>ch</code> should jump to Cherry, and repeating one letter should cycle its matches.</li>
+    </ul>
+
+
+    <h2>How it works: pure functions over a plain array</h2>
+
+    <p>The central function is <code>navigate(state)</code>. You hand it the items, the currently focused index and <code>event.key</code>; it hands back <code>{ index, handled }</code>. The <code>handled</code> flag is what tells your handler whether to call <code>preventDefault()</code> &mdash; a vertical list should let the left and right arrows through to whatever else wants them.</p>
+
+    <p>Everything else builds on one helper. A step has to cope with a current index that is not in the list at all: nothing focused yet, or the focused item just removed. Rather than jumping to the top, the step starts from the position the index would occupy, so a downward move still lands on the next item down:</p>
+
+    <pre><code>function step(list, current, delta, wrap) {
+  const size = list.length;
+  if (size === 0) return -1;
+
+  let pos = list.indexOf(current);
+  if (pos === -1) {
+    pos = 0;
+    while (pos &lt; size &amp;&amp; list[pos] &lt; current) pos += 1;
+    // From an insertion point, a forward step starts just before it and a
+    // backward step starts just after it.
+    if (delta &gt; 0) pos -= 1;
+  }
+
+  const target = wrap ? mod(pos + delta, size) : clamp(pos + delta, 0, size - 1);
+  return list[target];
+}</code></pre>
+
+    <p>It is never called with raw item indexes, but with <code>enabledIndexes(items)</code> &mdash; the usable ones only &mdash; so skipping is free rather than a special case: a disabled item is simply not in the list you step through. <code>wrap</code> picks between the modulo and the clamp, which makes wrapping a policy per widget.</p>
+
+    <p>Grids reuse the helper twice. With <code>cols &gt; 1</code> the module extracts the current row or column, filters out the dead cells and steps through that shorter list &mdash; left and right stay inside the row, short last row included, while up and down wrap the column.</p>
+
+    <p>In the demo above the toolbar has Underline disabled at index 2, so the usable set is 0, 1, 3, 4 and three right-arrow presses go 0 &rarr; 1 &rarr; 3 &rarr; 4: the dead row is never visited. In the 3-column grid, ArrowRight on the last cell of a short row (<code>g</code>) stays on <code>g</code> rather than leaking onto the next row.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>e5b99c5</code>, <em>feat(web-frontend): add roving-focus keyboard navigation core (#72)</em>. There is no CHANGELOG here, so the commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A single entry point.</strong> <code>navigate({ items, index, key, wrap, orientation, cols, rtl, page, isDisabled })</code> returns <code>{ index, handled }</code>, so one keydown handler covers a menu, a toolbar and a grid.</li>
+      <li><strong>Disabled-aware helpers.</strong> <code>enabledIndexes</code>, <code>firstEnabled</code>, <code>lastEnabled</code> and <code>nearestEnabled</code>, the last of which repairs focus when the focused item is removed underneath you.</li>
+      <li><strong>Wrap as a policy.</strong> Arrow keys wrap when you ask them to; <code>Home</code>, <code>End</code>, <code>PageUp</code> and <code>PageDown</code> clamp and never wrap.</li>
+      <li><strong>Two-dimensional grids.</strong> <code>cols &gt; 1</code> switches to grid mode, short rows and dead cells included.</li>
+      <li><strong>RTL support.</strong> <code>rtl: true</code> swaps the horizontal arrows, so the key that moves toward the start of the reading order stays the one the user expects.</li>
+      <li><strong>Typeahead.</strong> <code>resolveTypeahead</code> does a case-insensitive prefix match and cycles repeats; <code>createTypeaheadBuffer</code> keeps a query alive between keystrokes with an injectable clock.</li>
+      <li><strong>A runnable demo and 28 tests.</strong> <code>index.html</code> wires the same core to a listbox, a 3-column grid with dead cells and a tab strip with an RTL toggle.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/roving-focus-keyboard-navigation-js-tests.png" width="676" height="359" loading="lazy"
+           alt="Terminal showing node --test in web-frontend/roving-focus: the last two subtests, for the typeahead buffer accumulating keystrokes and being cleared, reported as ok 27 and ok 28, followed by the summary lines 1..28, tests 28, suites 0, pass 28, fail 0, cancelled 0, skipped 0, todo 0 and duration_ms 157.997876.">
+      <figcaption>Real output of <code>node --test</code> in <code>web-frontend/roving-focus</code> &mdash; 28 passed, 0 failed.</figcaption>
+    </figure>
+
+    <p>The suite covers the enabled-index helpers, disabled skipping in both directions, wrap on and off, paging clamping, off-axis keys reported as unhandled for each orientation, grid movement across short rows, the RTL arrow swap, typeahead with a custom label and with disabled items, and the buffer&rsquo;s expiry. All 28 run in about 150 ms with nothing installed.</p>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>Two limits are designed in. The module computes indexes; it does not touch the DOM, so you still set <code>tabindex</code> and call <code>focus()</code> yourself &mdash; the README sketches it &mdash; because a DOM-touching version would not be testable in Node. And it is a navigation core, not a widget: ARIA roles, labels and state stay with the markup.</p>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A thin DOM adapter, so a list of elements can be wired up with one call.</li>
+      <li>A React binding built on the same functions.</li>
+      <li>Multi-select semantics &mdash; <code>Shift+Arrow</code> extending a range in a listbox.</li>
+      <li>Pairing it with <code>virtual-list</code> from the same folder, for very long widgets.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Keyboard navigation is the part of a component that nobody demos and everybody notices. The rules are small &mdash; skip what is dead, wrap only where wrapping helps, clamp where it does not &mdash; but they must be identical in every widget you build, which is exactly the kind of thing worth writing once as pure functions.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/roving-focus">daily-dev-workspace/web-frontend/roving-focus</a>. Clone it, open <code>index.html</code> to drive the demo with your keyboard, and run <code>node --test</code> to watch the 28 cases pass. If you find a key combination it gets wrong, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
