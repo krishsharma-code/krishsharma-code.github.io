@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Silent Auction Ends in a Snipe &mdash; and the Winner Pays ₹5,000 for a ₹3,100 Lot</title>
+<meta name="description" content="A silent auction engine in pure Python: private ceilings, a second-price rule, reserves and anti-snipe extensions, with 90 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/bid-box-silent-auction-proxy-bids-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Silent Auction Ends in a Snipe &mdash; and the Winner Pays ₹5,000 for a ₹3,100 Lot">
+<meta property="og:description" content="A silent auction engine in pure Python: private ceilings, a second-price rule, reserves and anti-snipe extensions, with 90 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/bid-box-silent-auction-proxy-bids-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/bid-box-silent-auction-proxy-bids-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="997">
+<meta property="og:image:alt" content="Terminal output of python server/example.py in fullstack-mix/bid-box: a Vintage film camera opens at ₹2,500 with a ₹3,200 reserve. Aisha bids a ceiling of 5,000 and alone pays the reserve, ₹3,200. Rahul's 4,000 bid is refused with a minimum of ₹5,001; his 6,000 bid outbids Aisha and the price becomes ₹5,100. Aisha raises her own ceiling to 9,000 and leads at ₹6,100. Sam's late bid of 9,500 extends the close to 2026-12-23T15:10:30Z with 1 of 2 extensions used, and the lot settles sold to sam@example.in for ₹9,100. A bid after the close is refused.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-24">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Silent Auction Ends in a Snipe — and the Winner Pays ₹5,000 for a ₹3,100 Lot",
+  "description": "A silent auction engine in pure Python: private ceilings, a second-price rule, reserves and anti-snipe extensions, with 90 passing tests.",
+  "datePublished": "2026-12-24",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/bid-box-silent-auction-proxy-bids-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Silent Auction Ends in a Snipe &mdash; and the Winner Pays ₹5,000 for a ₹3,100 Lot</h1>
+    <p class="meta"><time datetime="2026-12-24">24 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/bid-box-silent-auction-proxy-bids-python-demo.png" width="676" height="498" loading="eager"
+           alt="Terminal output of python server/example.py in fullstack-mix/bid-box. A Vintage film camera opens at ₹2,500 with a step of ₹100 and a ₹3,200 reserve. Aisha bids a ceiling of 5,000 and, alone, the price is the reserve of ₹3,200. Rahul's 4,000 is refused with the message minimum for rahul@example.in is ₹5,001. Rahul's 6,000 outbids aisha@example.in and the price is ₹5,100. Aisha raises her own ceiling to 9,000 and leads again at ₹6,100. Sam's late 9,500 bid extends the close to 2026-12-23T15:10:30Z with 1/2 extensions used and the price becomes ₹9,100. After the close the lot settles sold to sam@example.in for ₹9,100, and a bid after the close is refused with bidding closed at 2026-12-23T15:10:30Z.">
+      <figcaption>Real output of <code>python server/example.py</code> in <code>fullstack-mix/bid-box</code> &mdash; a ceiling that cannot take the lead is refused, a late bid extends the close, and the lot settles at the price the rules give, captured from the actual run.</figcaption>
+    </figure>
+
+    <p>An auction that closes at 9:00 pm does not close at 9:00 pm. It closes at 8:59:58, when somebody watching the clock wins the lot one step above the last bid, and the person who led for an hour goes home empty. Then the organiser finds a second problem: the winner would have paid much more, and nobody could see it.</p>
+
+    <p>Both are what the newest project in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository attacks. It is called <code>bid-box</code>, a silent auction where nobody types a price: bidders type a ceiling, the engine keeps it private, and the public price moves only when someone is actually beaten. It runs on the Python standard library alone &mdash; HTTP server, SQLite, vanilla JavaScript &mdash; with no framework and no build step.</p>
+
+    <h2>The problem: the price on the screen is not the bid</h2>
+
+    <p>Every plain auction site shows a price and asks you to beat it, so people bid the smallest amount that takes the lead. That is rational for the bidder and wrong for the seller, because someone willing to pay ₹5,000 for a camera listed at ₹2,500 has no way to say so without telling every rival exactly how far they will go. The deadline then turns into a reflex test that rewards a fast connection rather than a better valuation.</p>
+
+    <p>Two more gaps appear once real money is involved: a reserve price must stay secret and still bind without leaking the winner&rsquo;s maximum, and two identical bids need a deterministic winner, because an auction that ends on a coin toss is one nobody trusts.</p>
+
+    <h2>How it works: a ceiling, a second price, and a clock that gives way</h2>
+
+    <p><code>auction.py</code> is 329 lines and holds the entire engine. It is pure: a lot and a timestamp go in, new state comes out, and nothing reads the wall clock &mdash; which is why its 44 tests need neither a database nor a server. Every API call accepts an optional <code>now</code> to pin the clock.</p>
+
+    <p>Three rules decide everything. A bid is a ceiling, not a price: the lot costs the runner-up&rsquo;s ceiling plus one increment, capped by the leader&rsquo;s own ceiling. A bid that cannot take the lead is refused with the minimum it would have needed, so a losing ceiling is never exposed. A bid inside the closing window pushes the close out. The second-price calculation is one method:</p>
+
+    <pre><code>    def price(self) -&gt; int:
+        """What the lot would fetch if it closed right now.
+
+        The runner-up's ceiling, plus one step, capped by the leader's own
+        ceiling. A reserve behaves like a hidden competing bid at the reserve
+        amount, so a lone winner pays the reserve rather than the opening price.
+        """
+        best = self.best_ceilings()
+        if not best:
+            return 0
+        ordered = sorted(best.values(), reverse=True)
+        top = ordered[0]
+        base = self.starting_price
+        if self.reserve_price is not None:
+            base = max(base, self.reserve_price)
+        if len(ordered) == 1:
+            candidate = base
+        else:
+            candidate = max(ordered[1] + self.increment, base)
+        return min(top, candidate)</code></pre>
+
+    <p>Three details are worth the read. <code>best_ceilings()</code> collapses every bid from one person into their highest number, so bidding twice is one bidder with one ceiling. The reserve is folded into <code>base</code> as a hidden rival at exactly that amount, which is why a lone winner pays the reserve and an unreached lot closes <code>unsold</code> with no winner. And <code>min(top, candidate)</code> is the promise that the price can never exceed what the leader offered.</p>
+
+    <p>Ties go to whoever got there first: <code>leader()</code> breaks a shared top ceiling on the earliest <code>(placed_at, seq)</code>. <code>next_minimum()</code> asks a challenger for <code>max(price + increment, top + 1)</code> but only <code>top + increment</code> from the current leader, since raising your own ceiling never moves the price. The anti-snipe rule is four lines: inside <code>extension_window_seconds</code>, the close moves to <code>now + extension_seconds</code>, up to <code>max_extensions</code> times. Amounts are whole rupees, grouped Indian-style &mdash; ₹1,00,000, not ₹100,000.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The work landed as <code>638d322</code>, <em>feat(fullstack-mix): add bid-box silent auction with proxy bids and anti-snipe extensions</em>, merged as <code>37d31cc</code> in pull request #73 &mdash; 2,491 lines across 12 files. There is no CHANGELOG here, so the commit message is the record. It ships:</p>
+
+    <ul>
+      <li><strong>A second-price proxy engine.</strong> Private ceilings, a price derived from the runner-up, refused under-bids that name the minimum, reserves as hidden competing bids, first-come tie-breaking.</li>
+      <li><strong>Anti-snipe extensions.</strong> A configurable window, length and cap, reported per lot as <code>extensions_used</code> and <code>extensions_left</code>.</li>
+      <li><strong>Settlement on read.</strong> <code>snapshot()</code> settles from the bids and the clock alone, so a <code>GET</code> after the close reports <code>sold</code> or <code>unsold</code> with no background job.</li>
+      <li><strong>One origin for API and front end.</strong> A stdlib HTTP server on port 8016 serves <code>/api</code> and the static client, with a path check that stops a request climbing out of the client directory.</li>
+      <li><strong>A SQLite store that decides no rules.</strong> Two tables, a lock around the connection, a cascade that takes a withdrawn lot&rsquo;s bids with it, and persistence across a restart.</li>
+      <li><strong>90 pytest tests</strong> &mdash; 44 engine, 23 store, 23 HTTP &mdash; plus <code>example.py</code>, which walks the seven steps above with no sockets.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/bid-box-silent-auction-proxy-bids-python-tests.png" width="676" height="124" loading="lazy"
+           alt="Terminal showing python -m pytest -q in fullstack-mix/bid-box/server: a progress line of passing dots marked 80 percent, a second line marked 100 percent, and the summary line 90 passed in 2.12s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>fullstack-mix/bid-box/server</code> &mdash; 90 tests, all passing.</figcaption>
+    </figure>
+
+    <h2>Roadmap</h2>
+
+    <p>None of this exists in the repository yet:</p>
+
+    <ul>
+      <li><strong>Accounts.</strong> A bidder is an e-mail address typed into the top-right box and kept in <code>localStorage</code>. There is no login, so nothing stops one person bidding as another.</li>
+      <li><strong>Payments and invoicing.</strong> A sold lot is a status, not a transaction.</li>
+      <li><strong>Notifications.</strong> The client polls <code>/api/board</code> every fifteen seconds; nothing is pushed and no e-mail says you were outbid.</li>
+      <li><strong>Housekeeping.</strong> No archive or pagination for closed lots, no rate limit on bids, no CHANGELOG.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Most disappointing auctions are not a traffic problem but a vocabulary problem: the page calls the number on screen a bid when it is only a price. A private ceiling, a second-price rule, a reserve that behaves like a rival and a clock that yields to a late bid fix that &mdash; with no framework and no third-party package.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/fullstack-mix/bid-box">daily-dev-workspace/fullstack-mix/bid-box</a>. Run <code>python server/example.py</code> to watch Rahul&rsquo;s ₹4,000 get refused, then <code>python server/app.py</code>, open <code>127.0.0.1:8016</code>, press <strong>Load example</strong> and bid twice as two different people. If your auction has a rule this engine gets wrong &mdash; a buy-it-now price, a bidder cap per lot, a currency that is not the rupee &mdash; open an issue with the sequence that breaks it. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a> and <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
