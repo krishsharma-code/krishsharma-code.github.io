@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hash(key) % N Moves 80% of Your Keys the Day You Add a Cache</title>
+<meta name="description" content="A standard-library Python consistent-hash ring: virtual nodes, weighted caches, replica selection and a rebalance report — with 70 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/hash-ring-consistent-hashing-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="hash(key) % N Moves 80% of Your Keys the Day You Add a Cache">
+<meta property="og:description" content="A standard-library Python consistent-hash ring: virtual nodes, weighted caches, replica selection and a rebalance report — with 70 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/hash-ring-consistent-hashing-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/hash-ring-consistent-hashing-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="2680">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/hash-ring: a three-cache ring with 160 virtual points each and 480 points in total, the first five points clockwise from zero, four keys resolved to their owning cache with ring positions, 20,000 keys split 35.01%, 29.73% and 35.26% over three equal caches, a 2:1 weighted ring giving big 64.45% of the keys, adding a fifth cache moving 4,201 of 20,000 keys (21.00%) all to n5, removing a cache moving exactly the 4,035 keys it owned, and one key resolved to a primary plus two distinct backups.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-25">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "hash(key) % N Moves 80% of Your Keys the Day You Add a Cache",
+  "description": "A standard-library Python consistent-hash ring: virtual nodes, weighted caches, replica selection and a rebalance report — with 70 passing tests.",
+  "datePublished": "2026-12-25",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/hash-ring-consistent-hashing-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>hash(key) % N Moves 80% of Your Keys the Day You Add a Cache</h1>
+    <p class="meta"><time datetime="2026-12-25">25 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/hash-ring-consistent-hashing-python-demo.png" width="676" height="1340" loading="eager"
+           alt="Terminal output of python example.py in python/hash-ring: a three-cache ring with 160 virtual points each and 480 points in total, the first five points clockwise from zero, four keys resolved to their owning cache with ring positions, 20,000 keys split 35.01%, 29.73% and 35.26% over three equal caches, a 2:1 weighted ring giving big 64.45% of the keys, adding a fifth cache moving 4,201 of 20,000 keys (21.00%) all to n5, removing a cache moving exactly the 4,035 keys it owned, and one key resolved to a primary plus two distinct backups.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/hash-ring</code> &mdash; point layout, lookups, load split, weights, rebalancing and replica selection.</figcaption>
+    </figure>
+
+    <p>You have four caches. One of them is full, so you add a fifth. Within a second, four out of five keys in your pool are looking at the wrong machine, and the cache hit rate falls off a cliff. Nothing was deleted, nothing was restarted &mdash; you just changed the number in <code>hash(key) % N</code>.</p>
+
+    <p>That is the failure I wanted to make impossible, so I added <code>hash-ring</code> to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: a consistent-hash ring in standard-library Python, with weighted nodes, replica selection and a rebalancing report that tells you how many keys would move before you move them.</p>
+
+    <h2>The problem: one new server, one full reshuffle</h2>
+
+    <p>Modulo hashing is the obvious way to pick a cache. It is also the reason adding capacity hurts. With four servers, each key maps to <code>hash % 4</code>. Add a fifth and the divisor changes for every key, so a key that landed on server 2 now lands wherever <code>hash % 5</code> puts it. Only the keys that happen to keep their slot stay put; the rest are cache misses. The demo in the screenshot above measures exactly this: on a ring, adding a fifth node to four moved 4,201 of 20,000 keys &mdash; 21% &mdash; and every one of them went to the new node, because that is the only place new capacity exists.</p>
+
+    <p>The same holds in reverse. When a cache dies, you do not want the whole pool re-shuffled, you want the keys it owned to be the only ones that move. On a ring they are: the run above removed a node that owned 4,035 keys and moved 4,035 keys &mdash; the same number, to the key.</p>
+
+    <h2>How it works: points on a circle, one binary search</h2>
+
+    <p>Instead of dividing by the server count, every node is placed at many positions around a 64-bit circle. A node with the default 160 replicas contributes 160 virtual points, each at the hash of <code>b"node\0" + name + b"#" + index</code>, so three caches make 480 points. A key hashes to one position on the same circle, and its owner is the first point clockwise from there. The <code>node\0</code> and <code>key\0</code> prefixes keep a key from ever colliding with a node's point.</p>
+
+    <p>Virtual points are what make the load roughly even. One point per node would be a lottery; 160 points per node averages the random gaps out, and the demo shows 20,000 keys over three equal caches landing at 35.01%, 29.73% and 35.26% &mdash; within a few percent of a third each, not exactly on it. Raising <code>replicas</code> narrows the gap; a <code>weight</code> scales a node's point count, so a machine twice the size gets 64.45% of the keys in that same run.</p>
+
+    <p>Because the positions are sorted, a lookup is one <code>bisect_left</code> and a wrap. Here is the lookup, copied from <code>hash_ring.py</code>:</p>
+
+    <pre><code>    def hash_key(self, key: str | bytes) -&gt; int:
+        """The ring position a key hashes to."""
+        value = self._hasher(_KEY_PREFIX + self._check_key(key))
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise HashRingError(f"hasher must return an int, got {type(value).__name__}")
+        return value &amp; _MASK
+
+    def get_node(self, key: str | bytes) -&gt; str | None:
+        """The node that owns ``key``, or ``None`` if the ring is empty."""
+        if not self._positions:
+            return None
+        index = bisect_left(self._positions, self.hash_key(key))
+        if index == len(self._positions):
+            index = 0
+        return self._owners[index]</code></pre>
+
+    <p>Three details are worth naming. The index wraps to zero when the key's position is past the last point &mdash; that is the circle closing, and without it every key near the top of the range would fall off the ring. The hasher is a 64-bit BLAKE2b digest, not Python's <code>hash()</code>, which is salted per process: the same node list and keys therefore produce the same mapping after a restart and on another machine, and a test re-runs the mapping under three different <code>PYTHONHASHSEED</code> values to prove it. And <code>value &amp; _MASK</code> keeps a custom hasher inside the 64-bit circle instead of letting it scatter points past the end.</p>
+
+    <p>For replication, <code>get_nodes(key, n)</code> walks clockwise from the same index and skips a node it has already returned, so a primary and its two backups are always distinct &mdash; the demo prints <code>cache-a</code> with backups <code>cache-c</code> and <code>cache-b</code> for one key.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>b907385</code>, <em>feat(python): add hash-ring for consistent hashing over virtual nodes</em>, merged as pull request #74. This repository has no CHANGELOG file, so the conventional commit message is the record. The module lands at <code>python/hash-ring/</code> and ships:</p>
+
+    <ul>
+      <li><strong>A ring you can inspect.</strong> <code>points</code>, <code>share(node)</code>, <code>point_count_for(node)</code>, <code>weight(node)</code> and <code>nodes</code> expose the structure you built instead of hiding it behind a lookup.</li>
+      <li><strong>Weighted nodes.</strong> <code>HashRing({"big": 2, "small": 1})</code> gives a node twice the virtual points, and <code>add_node(node, weight=...)</code> returns how many points it was given.</li>
+      <li><strong>A rebalancing report.</strong> <code>before.compare(after, keys)</code> returns a <code>Rebalance</code> with <code>moved</code>, <code>gained</code>, <code>lost</code> and a <code>moved_percent</code> &mdash; so you can measure a planned change before you deploy it.</li>
+      <li><strong>Batch helpers.</strong> <code>partition(keys)</code> groups keys by owner keeping input order; <code>load(keys)</code> counts keys per node, including zeroes.</li>
+      <li><strong>Refusals with reasons.</strong> Everything raises <code>HashRingError</code>, a <code>ValueError</code> subclass: <code>replicas</code> below 1, a weight that is not finite and above 0, a key that is not <code>str</code> or <code>bytes</code>, a duplicate or unknown node.</li>
+      <li><strong>70 tests plus the doctests.</strong> Point ordering, the 64-bit range, weight scaling, lookup against a manual scan, wrap-around and exact-boundary cases, insertion-order independence, distribution over 20,000 keys, the rebalance report and every refusal.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/hash-ring-consistent-hashing-python-tests.png" width="676" height="1340" loading="lazy"
+           alt="Terminal showing python -m pytest -v in python/hash-ring: 70 collected test items passing, named for point placement and ordering, the 64-bit range, weight scaling, ring shares, lookup against a manual scan, the wrap-around and exact-boundary cases, insertion-order independence, distinct replica selection, distribution and weighted load over 20,000 keys, the rebalance report for an added and a removed node, copy independence and the parameter, node, weight, key and n refusals, ending with the summary line 70 passed in 0.33s.">
+      <figcaption>Real output of <code>python -m pytest -v</code> in <code>python/hash-ring</code> &mdash; 70 tests collected, 70 passed.</figcaption>
+    </figure>
+
+    <p>Every number in that demo comes from a fixed key pattern and a fixed hasher, so the output is identical on every machine.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A ring snapshot format &mdash; a checksummed serialisation of the points, so two processes can be proved to hold the same ring.</li>
+      <li>Bounded-load variants that cap the share one node may hold, for the hot-node case.</li>
+      <li>A tiny CLI, <code>python -m hash_ring</code>, that maps keys from stdin and prints the owning node.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Scaling a cache pool should be an addition, not a reset. A consistent-hash ring turns "add a server" into "move one server's share of keys", and the rebalance report turns that claim into a number you can read before you deploy. It is 363 lines of standard-library Python.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/hash-ring">daily-dev-workspace/python/hash-ring</a>. Clone it, run <code>python example.py</code> to watch 21% of keys move to a new cache instead of 80%, then <code>python -m pytest</code> to see the 70 cases pass. If you find an input the ring should have refused, open an issue. My other work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
