@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Separator That Keeps Coming Back: Format-as-You-Type Masking With a Caret That Stays Put</title>
+<meta name="description" content="A dependency-free ES module for input masking: lazy literals, caret preservation, pasted separators, multi-pattern fields and 43 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/input-mask-format-as-you-type-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="The Separator That Keeps Coming Back: Format-as-You-Type Masking With a Caret That Stays Put">
+<meta property="og:description" content="A dependency-free ES module for input masking: lazy literals, caret preservation, pasted separators, multi-pattern fields and 43 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/input-mask-format-as-you-type-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/input-mask-format-as-you-type-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1582">
+<meta property="og:image:alt" content="Terminal output of a Node script calling input-mask.js: maskValue turning 9876543210 into (987) 654-3210, 25122026 into 25/12/2026, abcde1234f into ABCDE1234F, SBIN0001234 into itself, and 411111111111111 and 4111111111111111 into the two card patterns; lazy literals showing 2, 25, 25/1, 25/12, 25/12/2 and 25/12/2026; applyMask returning value 25/1 with caret 4 for 251 caret 3 and value (918) 765-4321 with caret 3 for (9187) 654-3210 caret 3; pasted (987) 654-3210, 987.654.3210, 25-12-2026 and +91 98765 43210 accepted whole; unmask returning 9876543210, 919876543210 and 27AAPFU0939F1ZV; isComplete false then true; compileMask reporting 10 slots and 15 parts; and three TypeError refusals for the masks empty string, abc and a dangling escape.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-26">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "The Separator That Keeps Coming Back: Format-as-You-Type Masking With a Caret That Stays Put",
+  "description": "A dependency-free ES module for input masking: lazy literals, caret preservation, pasted separators, multi-pattern fields and 43 passing tests.",
+  "datePublished": "2026-12-26",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/input-mask-format-as-you-type-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>The Separator That Keeps Coming Back: Format-as-You-Type Masking With a Caret That Stays Put</h1>
+    <p class="meta"><time datetime="2026-12-26">26 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/input-mask-format-as-you-type-js-demo.png" width="676" height="791" loading="eager"
+           alt="Terminal output of a Node script calling input-mask.js: maskValue turning 9876543210 into (987) 654-3210, 25122026 into 25/12/2026, abcde1234f into ABCDE1234F, SBIN0001234 into itself, and 411111111111111 and 4111111111111111 into the two card patterns; lazy literals showing 2, 25, 25/1, 25/12, 25/12/2 and 25/12/2026; applyMask returning value 25/1 with caret 4 for 251 caret 3 and value (918) 765-4321 with caret 3 for (9187) 654-3210 caret 3; pasted (987) 654-3210, 987.654.3210, 25-12-2026 and +91 98765 43210 accepted whole; unmask returning 9876543210, 919876543210 and 27AAPFU0939F1ZV; isComplete false then true; compileMask reporting 10 slots and 15 parts; and three TypeError refusals for the masks empty string, abc and a dangling escape.">
+      <figcaption>Real output of a Node script run in <code>web-frontend/input-mask</code> that imports <code>input-mask.js</code> and calls <code>maskValue</code>, <code>applyMask</code>, <code>unmask</code>, <code>isComplete</code> and <code>compileMask</code>.</figcaption>
+    </figure>
+
+    <p>Open a date field with a mask and press Backspace. You delete the last digit, the formatter puts the slash back, you delete again, and the caret has already jumped to the end of the field. The mask is not wrong about the format. It is wrong about you, the person editing the middle of a value you already typed.</p>
+
+    <p>That is the problem I tried to close with <code>input-mask</code>, a dependency-free ES module I added to my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository. The formatting rules are plain string functions with no DOM in them, so the same code runs in a browser and in Node; a thin <code>attachMask</code> binding is the only part that knows an <code>&lt;input&gt;</code> exists.</p>
+
+    <h2>The problem: a mask that fights the person typing</h2>
+
+    <p>The usual implementation is three lines: strip everything that is not a digit, re-apply the pattern, assign the result. It formats fine when you type left to right and breaks the moment you do anything else. Editing one digit in the middle of <code>(987) 654-3210</code> re-renders the whole field and sends the caret to the end, so your next keystroke lands in the wrong place. A separator that is always present means Backspace deletes the slash and the slash comes back. And a paste of <code>(987) 654-3210</code> into a field that adds its own brackets produces <code>((987)) 654-3210</code> unless the pasted separators are consumed.</p>
+
+    <p>Every one of those is a caret problem wearing a formatting costume, which is why the module keeps its own bookkeeping instead of re-deriving it after the fact.</p>
+
+    <h2>How it works: a mask is a template, the caret is a count</h2>
+
+    <p>A mask is a string where a few characters are slots and everything else is a literal the mask inserts: <code>0</code> takes an ASCII digit, <code>A</code> a letter stored upper-case, <code>a</code> a letter stored lower-case, <code>*</code> a letter or digit as typed, and a backslash escapes the next character so <code>\0</code> is a literal zero. That one alphabet covers the Indian formats I actually type: <code>(000) 000-0000</code> for a phone, <code>00/00/0000</code> for a date, <code>AAAAA0000A</code> for a PAN, <code>AAAA0******</code> for an IFSC, <code>00AAAAA0000A0Z*</code> for a GSTIN and <code>+\9\1 00000 00000</code> for a <code>+91</code> number.</p>
+
+    <p>Two decisions do most of the work. Literals are lazy: a separator is only emitted once a character follows it, so <code>"251"</code> under <code>00/00/0000</code> is <code>25/1</code> and never <code>25/1/</code> &mdash; the demo above walks the same input through six lengths to show it. And the caret is counted rather than copied: the module records which input index filled which output index, then puts the caret after the same number of entered characters it had before the edit and steps over any separators that follow.</p>
+
+    <pre><code>  const { value, kinds, consumed } = fill(text, selectPattern(text, compiledList));
+
+  let index = 0;
+  for (const entry of consumed) {
+    if (entry.rawIndex &lt; position) index = entry.outIndex + 1;
+  }
+  // Step over the separators that follow the character just typed.
+  while (index &lt; value.length &amp;&amp; kinds[index] === "literal") index += 1;
+
+  return { value, caret: index };</code></pre>
+
+    <p>That is the tail of <code>applyMask</code> from <code>input-mask.js</code>. Give it the field text after the edit and the caret offset in that text, and it returns the masked value plus where the caret belongs. Insert a <code>7</code> into <code>(9187) 654-3210</code> at offset 3 and you get <code>(918) 765-4321</code> with the caret still at 3, sitting on the character you just typed instead of at the end of the line.</p>
+
+    <p>The other half lives in <code>fill</code>, which also decides what to do with text you did not type. A pasted separator is consumed rather than duplicated, so <code>987.654.3210</code> and <code>(987) 654-3210</code> both land on <code>(987) 654-3210</code> and <code>25-12-2026</code> lands on <code>25/12/2026</code>. A leading prefix is matched only as a whole block: a pasted <code>+91 98765 43210</code> keeps its prefix, while digits typed one at a time are never eaten by it. Characters that cannot fill the next slot are dropped, and input past the last slot is cut off.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>a9310cf</code>, <em>feat(web-frontend): add input-mask for format-as-you-type field masking</em>, opened as pull request #75 on the <code>feat/input-mask</code> branch. This repository has no CHANGELOG file, so the conventional commit message is the record. The module lives at <code>web-frontend/input-mask/</code> and ships:</p>
+
+    <ul>
+      <li><strong>Six exported functions.</strong> <code>maskValue</code> formats any text, <code>applyMask</code> returns <code>{ value, caret }</code>, <code>unmask</code> strips the separators and keeps the value, <code>isComplete</code> says whether every slot is filled, <code>compileMask</code> returns the parsed pattern, and <code>attachMask</code> binds the whole thing to an input and returns a detach function.</li>
+      <li><strong>Multi-pattern fields.</strong> <code>mask</code> may be an array; the first pattern with room wins, so one card field accepts both 15 and 16 digits.</li>
+      <li><strong>A demo page.</strong> <code>index.html</code> wires up phone, <code>+91</code>, Aadhaar, PAN, GSTIN, IFSC, date and card fields, and logs the value and caret offset <code>applyMask</code> returned after each edit.</li>
+      <li><strong>Errors up front.</strong> A bad mask &mdash; not a string, an empty list, a pattern with no slot, a dangling backslash &mdash; throws a <code>TypeError</code> when you compile it, not on the first keystroke.</li>
+      <li><strong>43 tests, no dependencies.</strong> Every token class and its case handling, lazy literals at every prefix length, dropped and overflowing characters, pasted separators and prefixes, pattern selection, caret placement at every offset, and the <code>attachMask</code> binding against a stand-in input element.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/input-mask-format-as-you-type-js-tests.png" width="676" height="581" loading="lazy"
+           alt="Terminal showing the tail of node --test in web-frontend/input-mask: the last four subtests, attachMask reads the field on every input event not the typed text, attachMask survives an input that has no selection, attachMask rejects a non-element and a bad mask up front and the default export carries the whole API, reported as ok 40 to ok 43 with their durations, followed by the TAP summary lines 1..43, tests 43, suites 0, pass 43, fail 0, cancelled 0, skipped 0, todo 0 and duration_ms 158.958397.">
+      <figcaption>Real output of <code>node --test</code> in <code>web-frontend/input-mask</code> &mdash; 43 tests, 43 passed.</figcaption>
+    </figure>
+
+    <p>The suite needs no test runner installed: <code>node --test</code> on a current Node release finds <code>input-mask.test.mjs</code> and reports it in TAP, which is what the screenshot shows.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>Handling IME composition so a field can accept Devanagari digits, which the current <code>0</code> token refuses because it takes ASCII only.</li>
+      <li>A documented set of Indian formats beyond the ones above &mdash; vehicle registration and passport numbers are the obvious gaps.</li>
+      <li>A numeric mask with grouping separators, so amounts can be typed as <code>1,23,456</code> without a second implementation.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A mask should be invisible. It should insert the slash when the slash is needed, leave it out while it is not, and never move your cursor somewhere you did not send it. That is a few hundred lines of plain JavaScript with no build step and nothing to install.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/feat/input-mask/web-frontend/input-mask">daily-dev-workspace/web-frontend/input-mask</a>. Clone it, open <code>index.html</code> and try editing in the middle of a filled field, then run <code>node --test</code> to see the 43 cases pass. If you find a mask it formats badly, open an issue on the <a href="https://github.com/krishsharma-code/daily-dev-workspace/pull/75">pull request</a>. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
