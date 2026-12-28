@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Six Digits Your Authenticator Shows Are an HMAC Over the Clock</title>
+<meta name="description" content="A standard-library Python module for HOTP and TOTP one-time passwords: base32 secrets, constant-time verify with a drift window and otpauth:// URIs.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/totp-kit-hotp-totp-otpauth-uris-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="The Six Digits Your Authenticator Shows Are an HMAC Over the Clock">
+<meta property="og:description" content="A standard-library Python module for HOTP and TOTP one-time passwords: base32 secrets, constant-time verify with a drift window and otpauth:// URIs.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/totp-kit-hotp-totp-otpauth-uris-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/totp-kit-hotp-totp-otpauth-uris-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1370">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/totp-kit: RFC 4226 HOTP vectors for counters 0 to 4 giving 755224, 287082, 359152, 969429 and 338314; TOTP at 2026-12-27T15:30:00+00:00 with step 59946180, code 89692003 and rolls in 30s; verify with window=1 accepting codes issued 30 seconds either side and rejecting plus or minus 60 seconds; a freshly generated secret with its current code and verify True; an otpauth:// URI round trip parsed back to type=totp account=krish@example.com issuer=DailyDev digits=6 period=30; and two TotpError messages for a bad base32 secret and an empty secret.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-28">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "The Six Digits Your Authenticator Shows Are an HMAC Over the Clock",
+  "description": "A standard-library Python module for HOTP and TOTP one-time passwords: base32 secrets, constant-time verify with a drift window and otpauth:// URIs.",
+  "datePublished": "2026-12-28",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/totp-kit-hotp-totp-otpauth-uris-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>The Six Digits Your Authenticator Shows Are an HMAC Over the Clock</h1>
+    <p class="meta"><time datetime="2026-12-28">28 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/totp-kit-hotp-totp-otpauth-uris-python-demo.png" width="676" height="685" loading="eager"
+           alt="Terminal output of python example.py in python/totp-kit: RFC 4226 HOTP vectors for counters 0 to 4 giving 755224, 287082, 359152, 969429 and 338314; TOTP at 2026-12-27T15:30:00+00:00 with step 59946180, code 89692003 and rolls in 30s; verify with window=1 accepting codes issued 30 seconds either side and rejecting plus or minus 60 seconds; a freshly generated secret with its current code and verify True; an otpauth:// URI round trip parsed back to type=totp account=krish@example.com issuer=DailyDev digits=6 period=30; and two TotpError messages for a bad base32 secret and an empty secret.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/totp-kit</code> &mdash; RFC vectors, a live code, a drift check and an <code>otpauth://</code> round trip.</figcaption>
+    </figure>
+
+    <p>Every authenticator app on your phone is doing the same small piece of arithmetic. It holds a base32 secret, reads the clock, divides by thirty, and feeds the result into an HMAC. The six digits on screen are the last step of that calculation, and they change because the counter changed.</p>
+
+    <p>I wanted the whole thing in one readable file with no dependencies, so I built <code>totp-kit</code> in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: HOTP (RFC 4226), TOTP (RFC 6238) and the <code>otpauth://</code> URI that a QR code actually carries.</p>
+
+    <h2>The problem: the maths is short, the details are not</h2>
+
+    <p>Adding two-factor authentication to a signup flow means producing a secret, showing it as a QR code, and then checking the code the user types. The arithmetic is a few lines. The details around it are where implementations go wrong: base32 secrets arrive in lower case, in groups separated by spaces or hyphens, and with the <code>=</code> padding stripped; the user&rsquo;s phone clock may be half a minute off yours; and a comparison that returns early on the first wrong digit leaks how much of the guess was right.</p>
+
+    <p>There is also the URI format. A QR code for an authenticator app is not an image of a secret &mdash; it is a string like <code>otpauth://totp/Issuer:account?secret=...&amp;issuer=...&amp;digits=6&amp;period=30</code>, and a server that can only build one but not parse one back has no way to test its own enrolment flow.</p>
+
+    <h2>How it works: an HMAC, then a truncation</h2>
+
+    <p>HOTP takes a key and a counter, runs HMAC over the counter as an eight-byte big-endian integer, and then cuts the digest down to a decimal number using the dynamic truncation rule of RFC 4226 section 5.3. TOTP is the same function with the counter replaced by <code>floor(timestamp / period)</code>, which is why both live in one module and why the tests can pin both to the published vectors.</p>
+
+    <pre><code>    mac = hmac.new(key, struct.pack("&gt;Q", counter), digestmod=algorithm).digest()
+    offset = mac[-1] &amp; 0x0F
+    truncated = struct.unpack("&gt;I", mac[offset:offset + 4])[0] &amp; 0x7FFFFFFF
+    return str(truncated % (10 ** digits)).zfill(digits)</code></pre>
+
+    <p>That is the body of <code>hotp</code> from <code>totp_kit.py</code>. The low nibble of the last byte picks an offset into the digest, four bytes are read from there, the sign bit is masked off, and the value is taken modulo ten to the power of <code>digits</code> and zero-padded. With the RFC&rsquo;s reference secret and counters 0 to 4, the demo above prints <code>755224</code>, <code>287082</code>, <code>359152</code>, <code>969429</code> and <code>338314</code> &mdash; the values in Appendix D of the RFC.</p>
+
+    <p><code>totp</code> is two lines: compute <code>time_step</code>, call <code>hotp</code>. Verification is the part that matters for a login form. <code>verify</code> loops over the steps from <code>now - window</code> to <code>now + window</code>, compares each candidate with <code>hmac.compare_digest</code>, and returns a plain boolean. The default window of one accepts the previous, current and next step, which is the usual allowance for clock skew; the demo shows codes issued thirty seconds either side being accepted and codes sixty seconds out being rejected. A malformed code &mdash; wrong length, not digits, not a string &mdash; is simply <code>False</code>, so a raw form field is safe to pass straight in.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>2a44207</code>, <em>feat: add totp-kit for HOTP/TOTP one-time passwords and otpauth URIs</em>, merged as pull request #76 from the <code>feat/totp-kit</code> branch on 27 December 2026. This repository has no CHANGELOG file, so the conventional commit message is the record. The module lives at <code>python/totp-kit/</code> and ships:</p>
+
+    <ul>
+      <li><strong>The two algorithms.</strong> <code>hotp(secret, counter, digits=6, algorithm="sha1")</code> and <code>totp(secret, at=None, period=30, ...)</code>, where <code>at</code> accepts epoch seconds or a <code>datetime</code>. <code>algorithm</code> takes <code>sha1</code>, <code>sha256</code> or <code>sha512</code>, and <code>digits</code> must be 6, 7 or 8.</li>
+      <li><strong>Secret helpers.</strong> <code>normalise_secret</code> tolerates lower case, spaces, hyphens and missing padding; <code>decode_secret</code> and <code>encode_secret</code> convert to and from raw bytes; <code>generate_secret</code> produces 20 random bytes as base32 by default.</li>
+      <li><strong>Time helpers.</strong> <code>time_step</code> returns the integer counter and <code>remaining_seconds</code> says how long the current code has left.</li>
+      <li><strong>URI support.</strong> <code>otpauth_uri</code> builds the string and <code>parse_otpauth_uri</code> returns a frozen <code>OtpauthURI</code> record with <code>type</code>, <code>account</code>, <code>issuer</code>, <code>secret</code>, <code>algorithm</code>, <code>digits</code>, <code>period</code>, <code>counter</code> and <code>label</code>.</li>
+      <li><strong>One error type.</strong> Everything invalid raises <code>TotpError</code>, a <code>ValueError</code> subclass.</li>
+      <li><strong>A runnable demo.</strong> <code>example.py</code> prints the RFC vectors, a TOTP at a fixed instant, the drift check, a fresh secret and a URI round trip, as the screenshot shows.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/totp-kit-hotp-totp-otpauth-uris-python-tests.png" width="676" height="520" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/totp-kit reporting 94 passed in 0.05s, followed by python -m pytest -q --collect-only | tail -18 listing the last collected test ids from tests/test_totp_kit.py, including the otpauth URI tests and the malformed URI rejections, and ending with 94 tests collected in 0.01s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/totp-kit</code> &mdash; 94 tests, 94 passed.</figcaption>
+    </figure>
+
+    <p>The suite is pinned to the published test vectors rather than to itself: RFC 4226 Appendix D for HOTP at counters 0 to 9, and RFC 6238 Appendix B for TOTP with SHA-1, SHA-256 and SHA-512 from <code>t=59</code> to <code>t=20000000000</code>. The remaining tests cover the parts around the maths &mdash; secret spellings, digit counts, the drift window, the URI round trip, and the malformed URIs that must be refused, such as an <code>algorithm=md5</code> or a <code>digits=5</code>.</p>
+
+    <h2>Roadmap</h2>
+
+    <p>Things this module deliberately does not do, and which would come next:</p>
+
+    <ul>
+      <li>A small replay guard that remembers the last accepted step per user, so a code cannot be used twice inside its thirty seconds.</li>
+      <li>A rate limiter for failed attempts, since <code>verify</code> is a pure check and nothing more.</li>
+      <li>Rendering the <code>otpauth://</code> URI as a QR code, so an enrolment page needs one step instead of two.</li>
+      <li>A command-line helper to provision a secret and print its URI for testing.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>One-time passwords are a good reminder that a security primitive can be small. The hard part is not the HMAC; it is the base32 padding, the drift window, the constant-time comparison and the URI format, and those are exactly the parts this module keeps honest with the RFC&rsquo;s own vectors.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/totp-kit">daily-dev-workspace/python/totp-kit</a>. Clone it, run <code>python example.py</code>, then run <code>python -m pytest -q</code> to see the 94 cases pass. If you find a parameter the URI parser mishandles, open an issue on the <a href="https://github.com/krishsharma-code/daily-dev-workspace/pull/76">pull request</a>. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
