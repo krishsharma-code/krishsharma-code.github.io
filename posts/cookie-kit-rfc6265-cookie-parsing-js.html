@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Cookie Header Is Not a JSON Object: Parsing RFC 6265 in 362 Dependency-Free Lines</title>
+<meta name="description" content="A dependency-free ES module for RFC 6265 cookies: parse Cookie and Set-Cookie headers, serialize them, match domain and path, and 39 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/cookie-kit-rfc6265-cookie-parsing-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="The Cookie Header Is Not a JSON Object: Parsing RFC 6265 in 362 Dependency-Free Lines">
+<meta property="og:description" content="A dependency-free ES module for RFC 6265 cookies: parse Cookie and Set-Cookie headers, serialize them, match domain and path, and 39 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/cookie-kit-rfc6265-cookie-parsing-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/cookie-kit-rfc6265-cookie-parsing-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="454">
+<meta property="og:image:alt" content="Terminal output of node demo.mjs in web-frontend/cookie-kit: a Cookie header parsed to session abc 123, theme dark and dup first with the duplicate dropped; a Set-Cookie record with path /app, domain example.com, maxAge 3600, SameSite Lax, secure and httpOnly true; serializeCookie output for session=abc%20123; a request to app.example.com/app/admin selecting prefs, session, theme and building the header prefs=compact; session=abc; theme=dark; and a CookieKitError saying __Host-sid cookies require Path=/.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-29">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "The Cookie Header Is Not a JSON Object: Parsing RFC 6265 in 362 Dependency-Free Lines",
+  "description": "A dependency-free ES module for RFC 6265 cookies: parse Cookie and Set-Cookie headers, serialize them, match domain and path, and 39 passing tests.",
+  "datePublished": "2026-12-29",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/cookie-kit-rfc6265-cookie-parsing-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>The Cookie Header Is Not a JSON Object: Parsing RFC 6265 in 362 Dependency-Free Lines</h1>
+    <p class="meta"><time datetime="2026-12-29">29 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/cookie-kit-rfc6265-cookie-parsing-js-demo.png" width="676" height="227" loading="eager"
+           alt="Terminal output of node demo.mjs in web-frontend/cookie-kit: a Cookie header parsed to session abc 123, theme dark and dup first with the duplicate dropped; a Set-Cookie record with path /app, domain example.com, maxAge 3600, SameSite Lax, secure and httpOnly true; serializeCookie output for session=abc%20123; a request to app.example.com/app/admin selecting prefs, session, theme and building the header prefs=compact; session=abc; theme=dark; and a CookieKitError saying __Host-sid cookies require Path=/.">
+      <figcaption>Real output of <code>node demo.mjs</code> in <code>web-frontend/cookie-kit</code> &mdash; the duplicate name is dropped, the expired cookie is skipped, and the <code>__Host-</code> prefix is rejected before it leaves the process.</figcaption>
+    </figure>
+
+    <p>Open the network tab on any site you are signed into and read the <code>Cookie</code> request header. One line carries your session, your theme preference and a consent flag, joined with semicolons: <code>session=abc%20123; theme=dark; dup=first</code>. It looks like key=value pairs, so it gets parsed like key=value pairs &mdash; split on <code>;</code>, split on <code>=</code>, move on.</p>
+
+    <p>RFC 6265 has a little more to say than that. A name can repeat, and the first occurrence wins. A value can be percent-encoded, wrapped in quotes, or contain broken percent-encoding that a server sent anyway. A <code>Set-Cookie</code> header has a dozen optional attributes whose names are case-insensitive, and browsers enforce some of them: <code>SameSite=None</code> without <code>Secure</code> is dropped, and a <code>__Host-</code> cookie that sets <code>Domain</code> is never stored.</p>
+
+    <h2>The problem: strings with rules</h2>
+
+    <p>This is the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository: <code>web-frontend/cookie-kit</code>, 362 lines of dependency-free JavaScript that turn cookie headers into plain objects and back again. No <code>document</code>, no <code>window</code>, no build step &mdash; strings in, strings or objects out &mdash; so the same file runs in the browser and under Node tests.</p>
+
+    <p>The awkward cases are the reason it exists:</p>
+
+    <ul>
+      <li>A duplicate name in a request header must keep the first value, so a more specific cookie cannot be shadowed by a later one.</li>
+      <li>A cookie named <code>__proto__</code> must not pollute the object it is parsed into.</li>
+      <li><code>Max-Age</code> beats <code>Expires</code> when both are present, and a negative <code>Max-Age</code> is already expired.</li>
+      <li>A cookie is only sent when host, path, scheme and deadline all agree.</li>
+      <li>Attribute values that are not valid &mdash; <code>SameSite=maybe</code>, <code>Path=relative</code> &mdash; are ignored rather than guessed at.</li>
+    </ul>
+
+    <h2>How it works: one loop, written carefully</h2>
+
+    <p><code>parseCookieHeader</code> is the function everything else in the module is measured against. It splits on <code>;</code>, requires an <code>=</code> and an RFC 2616 token name, decodes the value, and keeps the first of any repeated name. The last two checks are the interesting ones:</p>
+
+    <pre><code>export function parseCookieHeader(header) {
+  if (typeof header !== "string") {
+    throw new TypeError("parseCookieHeader expects a string");
+  }
+  const cookies = {};
+  for (const segment of header.split(";")) {
+    const eq = segment.indexOf("=");
+    if (eq === -1) continue;
+    const name = segment.slice(0, eq).trim();
+    if (!isToken(name)) continue;
+    if (Object.prototype.hasOwnProperty.call(cookies, name)) continue;
+    Object.defineProperty(cookies, name, {
+      value: decodeValue(segment.slice(eq + 1)),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return cookies;
+}</code></pre>
+
+    <p><code>decodeValue</code> strips surrounding double quotes and percent-decodes inside a try/catch, so a malformed escape like <code>%E0%A4%A</code> is kept exactly as written instead of throwing. The <code>Object.defineProperty</code> call is the other half: assigning <code>cookies["__proto__"] = ...</code> would reach the prototype setter, while defining it as an own property leaves <code>Object.getPrototypeOf(cookies)</code> at <code>Object.prototype</code>.</p>
+
+    <p>The rest of the module follows the same shape. <code>parseSetCookie</code> returns a record with <code>path</code>, <code>domain</code>, <code>expires</code>, <code>maxAge</code>, <code>sameSite</code>, <code>priority</code> and a list of unrecognised attributes. <code>serializeCookie</code> builds a <code>Set-Cookie</code> value and throws <code>CookieKitError</code> on a bad name, a bad path or a <code>__Host-</code> cookie without <code>Path=/</code>. <code>domainMatch</code> and <code>pathMatch</code> implement the RFC 6265 §5.1.3 and §5.1.4 algorithms, and <code>selectCookies</code> filters on host, path, secure and expiry before sorting the longest path first &mdash; the order a browser uses. In the demo above, a request to <code>app.example.com/app/admin</code> selects <code>prefs</code>, <code>session</code> and <code>theme</code> and skips the cookie whose <code>Max-Age</code> is <code>-10</code>.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>2269f43</code>, <em>feat(web-frontend): add cookie-kit for RFC 6265 cookie parsing, serialization and request matching</em>, merged as pull request #77. There is no CHANGELOG in this repository, so the commit message and README are the record. It ships:</p>
+
+    <ul>
+      <li><strong>Two parsers.</strong> <code>parseCookieHeader</code> for request headers and <code>parseSetCookie</code> for response headers, the latter returning <code>null</code> when there is no usable <code>name=value</code> pair.</li>
+      <li><strong>A serializer with teeth.</strong> <code>serializeCookie</code> percent-encodes values by default, enforces the <code>__Secure-</code> and <code>__Host-</code> prefix rules, and requires <code>Secure</code> whenever <code>SameSite=None</code> is set.</li>
+      <li><strong>Expiry helpers.</strong> <code>expiryTime</code> and <code>isExpired</code> treat <code>Max-Age</code> as relative to the moment the cookie was received and <code>Expires</code> as an absolute date; session cookies never expire.</li>
+      <li><strong>Request matching.</strong> <code>domainMatch</code>, <code>pathMatch</code>, <code>selectCookies</code> and <code>buildCookieHeader</code> answer the question a browser asks on every request: which of these cookies go out, and in what order.</li>
+      <li><strong>A browser demo and 39 tests.</strong> <code>index.html</code> is an interactive parser, builder and matcher; the suite runs on the built-in Node test runner with nothing installed.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/cookie-kit-rfc6265-cookie-parsing-js-tests.png" width="676" height="354" loading="lazy"
+           alt="Terminal showing node --test in web-frontend/cookie-kit: the last three subtests, for selectCookies ordering, secure cookies being sent over HTTPS, buildCookieHeader joining name=value pairs and the parseCookieHeader/buildCookieHeader round trip, reported as ok 37, ok 38 and ok 39, followed by the summary lines 1..39, tests 39, suites 0, pass 39, fail 0, cancelled 0, skipped 0, todo 0 and duration_ms 171.459981.">
+      <figcaption>Real output of <code>node --test</code> in <code>web-frontend/cookie-kit</code> &mdash; 39 passed, 0 failed.</figcaption>
+    </figure>
+
+    <p>The suite covers duplicate names, quoted and malformed values, prototype safety, every <code>Set-Cookie</code> attribute, prefix enforcement, <code>Max-Age</code> over <code>Expires</code>, IP hosts in <code>domainMatch</code>, path boundaries, secure-only selection and the sort order. All 39 run in under 200 ms.</p>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>Two limits are designed in. There is no public-suffix list, so <code>domainMatch</code> checks the suffix rule only: a host such as <code>co.uk</code> will match a cookie domain of <code>co.uk</code>, and the README says to validate untrusted cookie domains yourself. And the module is a header library, not a cookie jar: it does not store cookies between requests or decide which <code>Set-Cookie</code> overwrites which.</p>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A small in-memory cookie jar on top of <code>selectCookies</code>, with per-domain eviction.</li>
+      <li>An optional public-suffix check, kept out of the core so it stays dependency-free.</li>
+      <li>Signed cookie helpers, so a value can be verified before it is trusted.</li>
+      <li>A <code>fetch</code> wrapper that attaches <code>buildCookieHeader</code> and absorbs <code>Set-Cookie</code> responses.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Cookie handling is the part of a request that nobody writes tests for until a duplicate name shadows a session. The rules are short &mdash; first duplicate wins, prefixes are enforced, <code>Max-Age</code> beats <code>Expires</code>, longest path goes first &mdash; and they should be identical everywhere, which makes them worth writing once as pure functions.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/cookie-kit">daily-dev-workspace/web-frontend/cookie-kit</a>. Clone it, open <code>index.html</code> to try the parser and matcher in a browser, and run <code>node --test</code> to watch the 39 cases pass. If you find a header it gets wrong, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
