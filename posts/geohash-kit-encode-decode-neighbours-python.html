@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Nearby Search Does Not Need a Geometry Engine: Geohash Cells in 405 Lines of Stdlib Python</title>
+<meta name="description" content="A stdlib Python geohash module: encode and decode, eight-way neighbours, bounding-box covers, precision sizing and haversine distance. 154 tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/geohash-kit-encode-decode-neighbours-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Nearby Search Does Not Need a Geometry Engine: Geohash Cells in 405 Lines of Stdlib Python">
+<meta property="og:description" content="A stdlib Python geohash module: encode and decode, eight-way neighbours, bounding-box covers, precision sizing and haversine distance. 154 tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/geohash-kit-encode-decode-neighbours-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/geohash-kit-encode-decode-neighbours-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1262">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/geohash-kit: Bengaluru encoded at precisions 4, 5, 6 and 9, the centre and rectangle of the cell ezs42, its eight neighbouring cells with north of upzpg reported as None, common prefixes of Bengaluru, Chennai, Delhi and Mumbai against Bengaluru, an 18-cell bounding-box cover at precision 5, precision picks for 5000, 1000 and 200 metres, and the haversine distances Bengaluru to Chennai 290.2 km and Delhi to Mumbai 1148.1 km.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-30">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Nearby Search Does Not Need a Geometry Engine: Geohash Cells in 405 Lines of Stdlib Python",
+  "description": "A stdlib Python geohash module: encode and decode, eight-way neighbours, bounding-box covers, precision sizing and haversine distance. 154 tests.",
+  "datePublished": "2026-12-30",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/geohash-kit-encode-decode-neighbours-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Nearby Search Does Not Need a Geometry Engine: Geohash Cells in 405 Lines of Stdlib Python</h1>
+    <p class="meta"><time datetime="2026-12-30">30 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/geohash-kit-encode-decode-neighbours-python-demo.png" width="676" height="631" loading="eager"
+           alt="Terminal output of python example.py in python/geohash-kit: Bengaluru encoded at precisions 4, 5, 6 and 9, the centre and rectangle of the cell ezs42, its eight neighbouring cells with north of upzpg reported as None, common prefixes of Bengaluru, Chennai, Delhi and Mumbai against Bengaluru, an 18-cell bounding-box cover at precision 5, precision picks for 5000, 1000 and 200 metres, and the haversine distances Bengaluru to Chennai 290.2 km and Delhi to Mumbai 1148.1 km.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/geohash-kit</code> &mdash; encodings, a cell rectangle, eight neighbours, common prefixes, a bounding-box cover and two distances.</figcaption>
+    </figure>
+
+    <p>Every &ldquo;near me&rdquo; button is the same query in a different coat: <em>give me everything within a few kilometres of this point</em>. The table behind it stores two floats, <code>lat</code> and <code>lon</code>, and a naive <code>WHERE lat BETWEEN ... AND lon BETWEEN ...</code> cannot use an ordinary index well. A latitude column indexed on its own still scans every row in the band, and a band across a country is most of the table.</p>
+
+    <p>The fix that costs almost nothing is a second, sortable key next to the coordinates. A geohash is that key: a short base-32 string where every shared prefix means a shared rectangle on the map. The newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository is <code>python/geohash-kit</code> &mdash; encode, decode, neighbour navigation, bounding-box covering and distance, standard library only.</p>
+
+    <h2>The problem: distance is a range query pretending to be a circle</h2>
+
+    <p>A radius search is not a rectangle. Draw a 2 km circle and you get a shape no index understands: a box query on two float columns still needs a composite index tuned to one query shape.</p>
+
+    <p>Geohashing answers the cheaper question underneath &mdash; <em>which cells of a grid does this area touch?</em> A cell is a rectangle, its neighbours are eight other cells, and a bigger cell is the first <code>k</code> characters of a smaller one. The pre-filter becomes a prefix lookup rather than a geometry calculation.</p>
+
+    <h2>How it works: interleaved bits, one character at a time</h2>
+
+    <p>Encoding starts from the whole world: latitude in [-90, 90], longitude in [-180, 180]. Each bit halves one of those ranges &mdash; longitude first, then latitude, alternating &mdash; and five bits make one base-32 character. The alphabet deliberately drops <code>a</code>, <code>i</code>, <code>l</code> and <code>o</code>, leaving 32 unambiguous symbols. Every character narrows the rectangle by a factor of 32.</p>
+
+    <p>The interesting part is navigation. Most geohash implementations carry a lookup table of base-32 borders to find the cell next door. This one does not: it takes the cell&rsquo;s centre, steps by exactly one cell width or height, and re-encodes. Longitude wraps across the antimeridian, and stepping past a pole has no answer, so the function returns <code>None</code> rather than a made-up cell:</p>
+
+    <pre><code>def neighbor(geohash, direction: str) -&gt; str | None:
+    gh = normalise(geohash)
+    if not isinstance(direction, str):
+        raise GeohashError("direction must be a string")
+    key = direction.strip().lower()
+    if key not in _DIRECTION_DELTA:
+        raise GeohashError(
+            f"unknown direction {direction!r}; use one of "
+            + ", ".join(_NEIGHBOR_ORDER)
+        )
+    dlat, dlon = _DIRECTION_DELTA[key]
+    box = decode_bbox(gh)
+    lat = box.center[0] + dlat * box.height_deg
+    if lat &gt; 90.0 or lat &lt; -90.0:
+        return None
+    lon = box.center[1] + dlon * box.width_deg
+    if lon &gt; 180.0:
+        lon -= 360.0
+    elif lon &lt; -180.0:
+        lon += 360.0
+    return encode(lat, lon, len(gh))</code></pre>
+
+    <p>Because it is derived from geometry rather than a table, the same code is exact at every precision from 1 to 12. The demo shows it: <code>ezs42</code> decodes to a centre of (42.604980, -5.603027) inside latitude [42.583008, 42.626953] and longitude [-5.625000, -5.581055], its eight neighbours come back in the fixed order <code>n, ne, e, se, s, sw, w, nw</code>.</p>
+
+    <p>The prefix claim is measurable too. Bengaluru encodes to <code>tdr1v9q</code> at precision 7; Chennai, Delhi and Mumbai share one leading character with it. Truncating to precision 5 gives <code>tdr1v</code>, the ancestor cell that covers all of it.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>a3e6677</code>, <em>feat(python): add geohash-kit for geohash encode/decode, neighbours and bbox cover</em> (PR #78). The repository keeps no CHANGELOG, so the conventional commit and the module README are the record. It adds <code>geohash_kit.py</code> at 405 lines, a 60-line <code>example.py</code> and 492 lines of tests:</p>
+
+    <ul>
+      <li><strong>Encode and decode.</strong> <code>encode(lat, lon, precision)</code> returns 1&ndash;12 characters; <code>decode</code> gives the cell centre, <code>decode_bbox</code> the rectangle as a frozen <code>BBox</code> with <code>contains()</code> and <code>intersects()</code>.</li>
+      <li><strong>Eight-way neighbours.</strong> <code>neighbor()</code> and <code>neighbors()</code> return adjacent cells, longitude wrapping across &plusmn;180 and a pole direction simply omitted.</li>
+      <li><strong>Prefix tools.</strong> <code>common_prefix(a, b)</code> counts shared leading characters; <code>truncate(geohash, precision)</code> rolls a hash up to a coarser ancestor.</li>
+      <li><strong>Bounding-box cover.</strong> <code>cover_bbox(min_lat, min_lon, max_lat, max_lon, precision)</code> returns every cell touching the box, south to north then west to east &mdash; 18 precision-5 cells for the box around Bengaluru.</li>
+      <li><strong>Sizing and distance.</strong> <code>precision_for_size(meters, lat)</code> picks the smallest fitting precision, and <code>distance_km</code> is haversine over a 6371.0088 km sphere. 5000 m asks for precision 5; 1000 m and 200 m both land on 7 at Bengaluru&rsquo;s latitude.</li>
+      <li><strong>Strict input.</strong> <code>normalise</code> and <code>is_valid</code> accept either case and trim whitespace; anything else raises <code>GeohashError</code>.</li>
+      <li><strong>154 tests.</strong> The suite pins the two worked examples from the geohash literature, round trips at every precision, prefix nesting, the poles and antimeridian, neighbour commutation and known city-pair distances.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/geohash-kit-encode-decode-neighbours-python-tests.png" width="676" height="124" loading="lazy"
+           alt="Terminal showing python -m pytest -q in python/geohash-kit: two progress lines of dots ending at 46% and 93%, a short third line at 100%, then the summary line 154 passed in 0.44s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/geohash-kit</code> &mdash; 154 passed.</figcaption>
+    </figure>
+
+    <p>One boundary rule matters. A coordinate exactly on a cell edge belongs to the cell on the higher side, north or east, and <code>cover_bbox</code> counts a shared edge as an intersection, so a box edge that lands on a cell line may pull in one extra row or column.</p>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>This module is a key generator, not a search engine. It does no I/O, stores nothing and does not talk to a database &mdash; how you index the strings it returns is your call. <code>distance_km</code> is a sphere, not an ellipsoid, so expect errors of a few tenths of a percent against a geodesic library, and <code>precision_for_size</code> needs the latitude of your area: a cell is much narrower east&ndash;west at high latitudes.</p>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A polygon cover, so a district boundary becomes a cell list rather than a bounding box.</li>
+      <li>A k-nearest helper built from <code>neighbors()</code> and <code>distance_km()</code>, widening the ring until enough candidates are found.</li>
+      <li>A command-line entry point to encode a CSV of coordinates without writing Python.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A geohash does not replace a spatial index, and it is not a distance function. It is the cheap, sortable key that turns <em>what is near this point</em> into a prefix query your existing index already understands &mdash; and once the shortlist is small, exact distance is a haversine call away. What makes it pleasant to lean on is what the 405 lines spend themselves on: neighbours computed from geometry instead of a lookup table, and a loud refusal of anything that is not a valid coordinate.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/geohash-kit">daily-dev-workspace/python/geohash-kit</a>. Clone it, run <code>python example.py</code> to see the encodings and the neighbour table for yourself, then <code>python -m pytest -q</code> to watch the 154 cases pass. If you find a coordinate it encodes wrongly, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
