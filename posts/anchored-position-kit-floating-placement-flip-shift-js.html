@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Tooltip That Falls Off the Screen: Floating-Position Maths in 358 Lines of DOM-Free JavaScript</title>
+<meta name="description" content="A DOM-free ES module for floating elements: 12 placements, flip on overflow, cross-axis shift, arrow coordinates and 36 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/anchored-position-kit-floating-placement-flip-shift-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="The Tooltip That Falls Off the Screen: Floating-Position Maths in 358 Lines of DOM-Free JavaScript">
+<meta property="og:description" content="A DOM-free ES module for floating elements: 12 placements, flip on overflow, cross-axis shift, arrow coordinates and 36 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/anchored-position-kit-floating-placement-flip-shift-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/anchored-position-kit-floating-placement-flip-shift-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="788">
+<meta property="og:image:alt" content="Terminal output of node demo.mjs in web-frontend/anchored-position-kit: a bottom-start popover under an anchor near the bottom edge flipped to top-start at x 400, y 632 with the arrow at 44, 94; the same box under a centred anchor staying at bottom-start with the arrow at 44, -6; an anchor hard against the left edge shifted to x 8 with shifted true; a box taller than the viewport reporting overflow 0 0 456 0; availableSpace returning top 284, right 484, bottom 444, left 384; bestPlacement returning bottom-start; oppositePlacement of bottom-start giving top-start; and a RangeError saying unknown placement side: diagonal.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2026-12-31">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "The Tooltip That Falls Off the Screen: Floating-Position Maths in 358 Lines of DOM-Free JavaScript",
+  "description": "A DOM-free ES module for floating elements: 12 placements, flip on overflow, cross-axis shift, arrow coordinates and 36 passing tests.",
+  "datePublished": "2026-12-31",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/anchored-position-kit-floating-placement-flip-shift-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>The Tooltip That Falls Off the Screen: Floating-Position Maths in 358 Lines of DOM-Free JavaScript</h1>
+    <p class="meta"><time datetime="2026-12-31">31 December 2026</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/anchored-position-kit-floating-placement-flip-shift-js-demo.png" width="676" height="394" loading="eager"
+           alt="Terminal output of node demo.mjs in web-frontend/anchored-position-kit: a bottom-start popover under an anchor near the bottom edge flipped to top-start at x 400, y 632 with the arrow at 44, 94; the same box under a centred anchor staying at bottom-start with the arrow at 44, -6; an anchor hard against the left edge shifted to x 8 with shifted true; a box taller than the viewport reporting overflow 0 0 456 0; availableSpace returning top 284, right 484, bottom 444, left 384; bestPlacement returning bottom-start; oppositePlacement of bottom-start giving top-start; and a RangeError saying unknown placement side: diagonal.">
+      <figcaption>Real output of <code>node demo.mjs</code> in <code>web-frontend/anchored-position-kit</code> &mdash; a flip, a shift, an overflow report and one rejected placement, printed straight from the module.</figcaption>
+    </figure>
+
+    <p>You have seen the bug. The user scrolls to the last row of a table, clicks the three-dot menu, and the dropdown opens <em>downwards</em> &mdash; straight past the bottom edge of the window. Half the menu is gone, and the half you can see has no scrollbar because nobody wrote one. The click was fine. The bug is arithmetic: the menu was positioned once, relative to its button, and nobody asked whether there was room below it.</p>
+
+    <p>That question &mdash; <em>where does this box go, relative to that box, without leaving the screen?</em> &mdash; is what the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository answers. It is called <code>web-frontend/anchored-position-kit</code>: a dependency-free ES module that takes plain rectangles and returns plain coordinates.</p>
+
+    <h2>The problem: one placement, decided once, in the wrong direction</h2>
+
+    <p>Every popover, tooltip, dropdown and context menu has an anchor and a floating box, and the naive implementation hard-codes a rule like <code>top: button.bottom + 8</code>. That rule is right for most of the page and wrong at every edge. The three things a real implementation has to handle are all geometry, not DOM: the preferred side may not fit, the box may need to slide sideways to stay in view, and an arrow has to keep pointing at the anchor after that slide.</p>
+
+    <p>What makes this pleasant to reason about is stripping out the browser. The module never measures anything and never touches <code>document</code>. You pass in an anchor rect, the floating box's size and the viewport; you get back <code>{x, y}</code>, the final placement, two flags and the arrow's position. The whole rule set runs under <code>node --test</code> with no jsdom, and you drive it from whatever loop you already have.</p>
+
+    <h2>How it works: candidates first, then the clamps</h2>
+
+    <p>There are 12 placements: four sides (<code>top</code>, <code>right</code>, <code>bottom</code>, <code>left</code>) each with <code>-start</code>, <code>-end</code>, or a bare side meaning centred. Given a placement, the module computes one raw top-left coordinate and measures how far the box would poke past the padded viewport on each edge. The default <code>gap</code> is 8 pixels and the default <code>padding</code> is 8.</p>
+
+    <p>The flip is not a coin toss between two sides. It builds a candidate list &mdash; the placement you asked for, then your <code>fallbackPlacements</code> (default: the opposite side) &mdash; and takes the first one whose overflow is zero. If none fits, the candidate with the least total overflow wins, so the box still lands on the roomier side rather than a random one:</p>
+
+    <pre><code>  // Pick the first candidate that fits, else the one with the least overflow.
+  let chosen = null;
+  let bestTotal = Infinity;
+  for (const placement of candidates) {
+    const parsed = parsePlacement(placement);
+    const { x, y } = rawPosition(anchor, floating, parsed, gap);
+    const total = totalOverflow(
+      overflowOf(x, y, floating.width, floating.height, viewport, padding),
+    );
+    if (total === 0) {
+      chosen = { parsed, x, y };
+      break;
+    }
+    if (total &lt; bestTotal) {
+      bestTotal = total;
+      chosen = { parsed, x, y };
+    }
+  }</code></pre>
+
+    <p>Shift comes after the flip and only moves along the cross axis: a box above or below the anchor is clamped horizontally, one beside it is clamped vertically. The main axis is the flip's job. That split is why the demo's anchor at <code>left: 0</code> ends up at <code>x: 8</code> with <code>shifted: true</code>, while a 900-pixel-tall box in an 800-pixel viewport is left alone with an honest <code>overflow</code> of <code>0 0 456 0</code> &mdash; pinned to the start padding rather than pushed off the far edge.</p>
+
+    <p>The arrow is the detail most implementations get wrong. It sits on the floating edge facing the anchor, centred on that edge &mdash; so a 12-pixel arrow on a box below the anchor gets <code>y: -6</code> &mdash; and it tracks the anchor's centre along the cross axis, clamped by <code>arrowPadding</code> (4 by default). After a shift, the arrow stays on the box instead of drifting into space.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>225b229</code>, <em>feat(web-frontend): add anchored-position-kit for floating placement, flip, shift and arrow maths</em> (PR #79). The repository keeps no CHANGELOG, so the conventional commit message and the module README are the record. The kit is <code>package.json</code> version 1.0.0: 358 lines of module, 433 lines of tests, a 225-line <code>index.html</code> playground with a draggable anchor and controls for placement, gap, padding, flip, shift and arrow, and a 206-line stylesheet used by that demo only.</p>
+
+    <ul>
+      <li><strong>Seven exports.</strong> <code>computePosition</code>, <code>availableSpace</code>, <code>bestPlacement</code>, <code>parsePlacement</code>, <code>sideOf</code>, <code>alignOf</code> and <code>oppositePlacement</code>.</li>
+      <li><strong>Rect input that forgives.</strong> The anchor may be <code>{left, top, width, height}</code>, <code>{x, y, width, height}</code>, or a <code>DOMRect</code> &mdash; a <code>right</code>/<code>bottom</code> pair is enough to derive the size.</li>
+      <li><strong>Available-space helpers.</strong> <code>availableSpace</code> returns the free room on each side of the anchor; <code>bestPlacement</code> picks a side from that room, preferring the first of <code>bottom, top, right, left</code> that fits the floating box and falling back to the roomiest side.</li>
+      <li><strong>Loud failures.</strong> A missing or malformed rect throws <code>TypeError</code>; a negative <code>gap</code> or <code>padding</code>, an unknown placement or an unknown alignment throws <code>RangeError</code>. Inputs are never mutated.</li>
+      <li><strong>36 tests.</strong> The suite runs on <code>node --test</code> with no dependencies and pins the flip, the shift clamp, the arrow inset, the overflow report, the input errors and the no-mutation promise.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/anchored-position-kit-floating-placement-flip-shift-js-tests.png" width="676" height="515" loading="lazy"
+           alt="Terminal showing node --test in web-frontend/anchored-position-kit: subtests ok 31 to ok 36 for bestPlacement picking the roomiest side, honouring the requested alignment, preferring the first side that fits the floating box, rejecting an unknown alignment, missing or malformed inputs raising clear errors, and inputs never being mutated, followed by the summary lines 1..36, tests 36, suites 0, pass 36, fail 0, cancelled 0, skipped 0, todo 0 and duration_ms 156.085598.">
+      <figcaption>Real output of <code>node --test</code> in <code>web-frontend/anchored-position-kit</code> &mdash; 36 passed, no dependencies.</figcaption>
+    </figure>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>This is a coordinate calculator, not a positioning engine. It measures nothing: you still read <code>getBoundingClientRect()</code> yourself and write the result into a <code>transform</code>. Everything is in viewport coordinates, so inside a clipping container you subtract that container's origin first. And it will not chase a moving anchor for you; the loop that re-runs <code>computePosition</code> on scroll or resize is yours to write.</p>
+
+    <p>Things that are not in the repository yet, and that I would like next:</p>
+
+    <ul>
+      <li>A virtual-element anchor helper, for a context menu that opens at a pointer position rather than at an element.</li>
+      <li>A small <code>autoUpdate</code> wrapper that subscribes to scroll and resize and re-runs the computation on <code>requestAnimationFrame</code>.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>A floating box that stays on screen is not a framework feature; it is arithmetic nobody wants to write twice. What the 358 lines here spend themselves on is the boring part done properly: a candidate list instead of a hard-coded opposite side, a cross-axis clamp that never touches the main axis, an arrow clamped so it cannot detach, and errors that fire on bad input instead of a menu at <code>NaN</code>.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/anchored-position-kit">daily-dev-workspace/web-frontend/anchored-position-kit</a>. Clone it, open <code>index.html</code> to drag the anchor around the playground, run <code>node --test</code> to watch the 36 cases pass, then call <code>computePosition</code> from your own popover. If you find a placement that still lands off screen, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2026 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
