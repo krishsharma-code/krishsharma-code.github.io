@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Allowlist Says 10.0.0.0/8 and Your Log Says 10.1.2.3: IPv4 CIDR Arithmetic in 440 Lines of Python</title>
+<meta name="description" content="A dependency-free Python module for IPv4 CIDR blocks: strict parsing, split, collapse, exclude and range_to_cidrs, with 102 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/cidr-kit-ipv4-cidr-arithmetic-python.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Your Allowlist Says 10.0.0.0/8 and Your Log Says 10.1.2.3: IPv4 CIDR Arithmetic in 440 Lines of Python">
+<meta property="og:description" content="A dependency-free Python module for IPv4 CIDR blocks: strict parsing, split, collapse, exclude and range_to_cidrs, with 102 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/cidr-kit-ipv4-cidr-arithmetic-python.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/cidr-kit-ipv4-cidr-arithmetic-python-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="1532">
+<meta property="og:image:alt" content="Terminal output of python example.py in python/cidr-kit: the anatomy of 192.168.1.0/24 with netmask 255.255.255.0, 256 addresses and 254 usable hosts; membership rows showing 10.20.5.0/24 inside 10.20.0.0/16 True and 10.21.0.0/16 overlaps 10.20.0.0/16 False; 10.20.0.0/16 split into four /18s of 16382 hosts each; a collapsed allowlist of 198.51.100.0/23 and 203.0.113.0/24; eight blocks left after carving two exceptions out of 203.0.113.0/24; the range 192.168.10.5 to 192.168.10.20 as five CIDRs; and five refusals including a leading zero, an out-of-range octet and host bits set.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2027-01-01">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Your Allowlist Says 10.0.0.0/8 and Your Log Says 10.1.2.3: IPv4 CIDR Arithmetic in 440 Lines of Python",
+  "description": "A dependency-free Python module for IPv4 CIDR blocks: strict parsing, split, collapse, exclude and range_to_cidrs, with 102 passing tests.",
+  "datePublished": "2027-01-01",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/cidr-kit-ipv4-cidr-arithmetic-python.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Your Allowlist Says 10.0.0.0/8 and Your Log Says 10.1.2.3: IPv4 CIDR Arithmetic in 440 Lines of Python</h1>
+    <p class="meta"><time datetime="2027-01-01">1 January 2027</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/cidr-kit-ipv4-cidr-arithmetic-python-demo.png" width="676" height="766" loading="eager"
+           alt="Terminal output of python example.py in python/cidr-kit: the anatomy of 192.168.1.0/24 with netmask 255.255.255.0, 256 addresses and 254 usable hosts; membership rows showing 10.20.5.0/24 inside 10.20.0.0/16 True and 10.21.0.0/16 overlaps 10.20.0.0/16 False; 10.20.0.0/16 split into four /18s of 16382 hosts each; a collapsed allowlist of 198.51.100.0/23 and 203.0.113.0/24; eight blocks left after carving two exceptions out of 203.0.113.0/24; the range 192.168.10.5 to 192.168.10.20 as five CIDRs; and five refusals including a leading zero, an out-of-range octet and host bits set.">
+      <figcaption>Real output of <code>python example.py</code> in <code>python/cidr-kit</code> &mdash; the demo walks every feature of the module, from anatomy to the blocks it refuses to parse.</figcaption>
+    </figure>
+
+    <p>Open a firewall ticket, a VPC plan or a rate-limit rule and you will find IPv4 written as a string: <code>10.0.0.0/8</code>, <code>203.0.113.128/25</code>, <code>192.168.1.10/24</code>. Does <code>10.20.5.7</code> belong to <code>10.20.0.0/16</code>? Do two <code>/25</code>s add up to one <code>/24</code>? If I punch a <code>/26</code> out of a <code>/24</code>, what is left, written as the fewest possible blocks? Those questions are arithmetic on a 32-bit integer, and the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository answers them without pulling in a networking library.</p>
+
+    <h2>The problem: a block is a range wearing a string costume</h2>
+
+    <p>The naive approach is string handling &mdash; split on the dot, compare the first three octets, hope the prefix lengths line up. It breaks immediately. <code>10.0.0.0/8</code> and <code>10.1.0.0/16</code> look unrelated as text and one sits inside the other. <code>10.0.0.0/24</code> and <code>10.0.1.0/24</code> share no octets beyond the first two and together form a clean <code>/23</code>. And a host block like <code>10.0.0.1/24</code> is, depending on who typed it, either the network <code>10.0.0.0/24</code> or a mistake.</p>
+
+    <p>Worse, the failures are quiet. A hand-rolled regex accepts <code>010.0.0.0/8</code>, which some parsers read as decimal and others as octal, and a netmask of <code>255.0.255.0</code>, which is not a netmask at all.</p>
+
+    <h2>How it works: one integer and a prefix length</h2>
+
+    <p><code>python/cidr-kit</code> is a single module, <code>cidr_kit.py</code>, 440 lines, standard library only. A <code>Cidr</code> stores exactly two things in <code>__slots__</code>: the network address as a 32-bit integer and the prefix length. The class is immutable, hashable and sortable, so blocks go straight into sets and sorted lists, and the constructor masks host bits off before it stores anything.</p>
+
+    <p>That representation makes every question cheap. Containment is two integer comparisons: the block's network is at or below the address and its broadcast is at or above it. Overlap is the same comparison run both ways. Splitting is a loop that steps by a fixed power of two. And set operations &mdash; merging an allowlist into its smallest form &mdash; become a single sorted pass. Here is the merge loop from <code>collapse()</code>, exactly as it sits in the repository:</p>
+
+    <pre><code>    parsed = sorted({_as_cidr(item) for item in items})
+    result: list[Cidr] = []
+    for block in parsed:
+        if result and result[-1].contains(block):
+            continue
+        result.append(block)
+        while len(result) &gt;= 2:
+            left, right = result[-2], result[-1]
+            if (
+                left._prefixlen == right._prefixlen
+                and left._prefixlen &gt; 0
+                and left.broadcast + 1 == right._network
+            ):
+                result[-2:] = [left.supernet(left._prefixlen - 1)]
+            else:
+                break
+    return result</code></pre>
+
+    <p>Three things happen in that loop. Duplicates and contained blocks are dropped, because sorting puts them right after the block that swallows them. Then, after each append, the last two blocks are checked for the sibling condition: same prefix length, and the left one ends exactly where the right begins. When that holds, they are replaced by their common parent &mdash; <code>supernet(prefixlen - 1)</code> &mdash; and the loop runs again, so a merge can cascade upwards. The result can never be merged further, and in the demo the five-line allowlist that includes both halves of a <code>/24</code> and its duplicate collapses to <code>198.51.100.0/23</code> and <code>203.0.113.0/24</code>.</p>
+
+    <p><code>exclude()</code> takes the opposite route. It keeps a list of integer intervals, subtracts each removal from them, and then converts every surviving interval back into CIDRs. <code>range_to_cidrs()</code> does the conversion by always taking the largest power-of-two block that is aligned at the current address and still inside the range. Carving a <code>/26</code> and a single host out of <code>203.0.113.0/24</code> leaves eight blocks, which is the minimum any correct answer can have.</p>
+
+    <p>Parsing is deliberately strict, because the errors it catches are the ones that cost an afternoon. Leading zeros in an octet are refused as ambiguous, octets above 255 and prefix lengths outside 0&ndash;32 are refused, and a dotted netmask has to be contiguous. Every failure raises <code>CidrError</code>, a subclass of <code>ValueError</code>, with the offending text in the message. Pass <code>strict=True</code> and host bits become an error instead of being masked away; the error even names the network you probably meant.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>Commit <code>d84be65</code>, <em>feat: add cidr-kit for IPv4 CIDR arithmetic</em>, merged in PR #80 on 31 December 2026. The repository keeps no CHANGELOG, so the conventional commit message and the module README are the record. The kit ships as a folder, not a package: <code>cidr_kit.py</code>, a 265-line test file, a 95-line <code>example.py</code>, a <code>conftest.py</code> that puts the folder on the path, and a README.</p>
+
+    <ul>
+      <li><strong>One class, seven exports.</strong> <code>Cidr</code>, <code>CidrError</code>, <code>collapse</code>, <code>exclude</code>, <code>is_valid</code>, <code>parse</code> and <code>range_to_cidrs</code>.</li>
+      <li><strong>Anatomy without surprises.</strong> <code>network_address</code>, <code>broadcast_address</code>, <code>netmask_address</code>, <code>hostmask_address</code>, <code>num_addresses</code> and <code>num_hosts</code> &mdash; where a <code>/31</code> keeps both addresses and a <code>/32</code> keeps one, per RFC 3021, and every larger block loses two.</li>
+      <li><strong>Lazy hosts.</strong> <code>hosts(limit=None)</code> is a generator, so walking a <code>/8</code> costs nothing until you iterate it.</li>
+      <li><strong>Relations that read like English.</strong> <code>contains_ip</code>, <code>contains</code>, <code>overlaps</code>, <code>subnet_of</code>, <code>supernet_of</code>, plus <code>ip in block</code> and <code>block2 in block</code>. Invalid text in the <code>in</code> operator is <code>False</code>, never an exception.</li>
+      <li><strong>Split with a brake.</strong> <code>split()</code> refuses any request that would produce more than 2^20 blocks, so <code>10.0.0.0/0</code> into <code>/32</code> raises instead of trying to build four billion objects.</li>
+      <li><strong>102 tests.</strong> Run <code>python -m pytest -q</code> in <code>python/cidr-kit</code> and the suite &mdash; module doctests included &mdash; passes in well under a second.</li>
+    </ul>
+
+    <figure>
+      <img src="/assets/img/cidr-kit-ipv4-cidr-arithmetic-python-tests.png" width="676" height="106" loading="lazy"
+           alt="Terminal output of python -m pytest -q in python/cidr-kit: two progress lines of dots ending at 70 percent and 100 percent, followed by the summary line 102 passed in 0.06s.">
+      <figcaption>Real output of <code>python -m pytest -q</code> in <code>python/cidr-kit</code> &mdash; 102 passed, no third-party dependencies.</figcaption>
+    </figure>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>This is IPv4 only. There is no IPv6 and no <code>ipaddress</code> interop &mdash; the module hands you integers and <code>Cidr</code> objects and lets you format them. It is not a subnet planner either: it will tell you that a <code>/16</code> splits into four <code>/18</code>s, but not which one to give to the guest network. And it is a folder, not an installed package: you add it to your path the way the tests do, or copy the one file.</p>
+
+    <h2>Roadmap</h2>
+
+    <ul>
+      <li>An IPv6 counterpart with the same relations and the same set helpers, kept in its own folder.</li>
+      <li><code>summarize()</code> for an address range with the gaps between blocks reported, the way a firewall review reads.</li>
+      <li>A small CLI so <code>python -m cidr_kit collapse ...</code> works from a shell script.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>CIDR arithmetic is the kind of code everyone writes once, badly, inside a deploy script. The 440 lines here spend themselves on the parts that go wrong: strict parsing that refuses ambiguous input, a single integer representation that makes containment a comparison, a merge loop that cascades to the smallest possible answer, and a split that stops before it eats your memory.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/python/cidr-kit">daily-dev-workspace/python/cidr-kit</a>. Clone it, run <code>python example.py</code> to see every feature print itself, then run <code>python -m pytest -q</code> and read the 102 cases. If you find a block shape it gets wrong, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2027 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
