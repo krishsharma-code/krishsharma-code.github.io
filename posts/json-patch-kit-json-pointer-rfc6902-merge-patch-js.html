@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stop Sending the Whole JSON Document: RFC 6902 Patches in 701 Dependency-Free Lines</title>
+<meta name="description" content="A dependency-free ES module for JSON Pointer, JSON Patch and Merge Patch: apply, validate and diff JSON atomically, with 50 passing tests.">
+<link rel="canonical" href="https://krishsharma-code.github.io/posts/json-patch-kit-json-pointer-rfc6902-merge-patch-js.html">
+<link rel="stylesheet" href="/assets/style.css">
+<meta property="og:title" content="Stop Sending the Whole JSON Document: RFC 6902 Patches in 701 Dependency-Free Lines">
+<meta property="og:description" content="A dependency-free ES module for JSON Pointer, JSON Patch and Merge Patch: apply, validate and diff JSON atomically, with 50 passing tests.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://krishsharma-code.github.io/posts/json-patch-kit-json-pointer-rfc6902-merge-patch-js.html">
+<meta property="og:image" content="https://krishsharma-code.github.io/assets/img/json-patch-kit-json-pointer-rfc6902-merge-patch-js-demo.png">
+<meta property="og:image:width" content="1352">
+<meta property="og:image:height" content="935">
+<meta property="og:image:alt" content="Terminal output of node demo.mjs running against json-patch-kit.js: generatePatch returns four operations (remove /tags/0, add /tags/1 with python, add /tags/2 with fullstack, replace /stars with 13); applyPatch returns the after document while before is unchanged; validatePatch returns true; getPointer on /tags/2 returns fullstack; applyMergePatch returns {c:d,e:f} and generateMergePatch returns {a:null,c:3}; and a bad replace on /list/5 raises PatchError with code missing_target, operation 0 and pointer /list/5.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="2027-01-02">
+<meta name="author" content="Krish Sharma">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Stop Sending the Whole JSON Document: RFC 6902 Patches in 701 Dependency-Free Lines",
+  "description": "A dependency-free ES module for JSON Pointer, JSON Patch and Merge Patch: apply, validate and diff JSON atomically, with 50 passing tests.",
+  "datePublished": "2027-01-02",
+  "author": {
+    "@type": "Person",
+    "name": "Krish Sharma",
+    "url": "https://about.me/krishsharma-code",
+    "sameAs": [
+      "https://github.com/krishsharma-code",
+      "https://www.linkedin.com/in/krish-sharma07"
+    ]
+  },
+  "mainEntityOfPage": "https://krishsharma-code.github.io/posts/json-patch-kit-json-pointer-rfc6902-merge-patch-js.html"
+}
+</script>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="/">Krish Sharma<span>.</span></a>
+    <nav class="top">
+      <a href="https://github.com/krishsharma-code">GitHub</a>
+      <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+      <a href="https://about.me/krishsharma-code">About.me</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <article>
+    <h1>Stop Sending the Whole JSON Document: RFC 6902 Patches in 701 Dependency-Free Lines</h1>
+    <p class="meta"><time datetime="2027-01-02">2 January 2027</time> &middot; Krish Sharma</p>
+
+    <figure>
+      <img src="/assets/img/json-patch-kit-json-pointer-rfc6902-merge-patch-js-demo.png" width="676" height="468" loading="eager"
+           alt="Terminal output of node demo.mjs running against json-patch-kit.js: generatePatch returns four operations (remove /tags/0, add /tags/1 with python, add /tags/2 with fullstack, replace /stars with 13); applyPatch returns the after document while before is unchanged; validatePatch returns true; getPointer on /tags/2 returns fullstack; applyMergePatch returns {c:d,e:f} and generateMergePatch returns {a:null,c:3}; and a bad replace on /list/5 raises PatchError with code missing_target, operation 0 and pointer /list/5.">
+      <figcaption>Real output of <code>node demo.mjs</code> run against <code>web-frontend/json-patch-kit/json-patch-kit.js</code> &mdash; the diff of two documents, the patch applied, the original left untouched, and a failing operation reported with its index and pointer.</figcaption>
+    </figure>
+
+    <p>Your client has a 40 KB settings object and the user just toggled one checkbox. If the request body is the whole document, you have sent 39,999 bytes of things that did not change, and the server now has to decide whether that overwrite is safe. The alternative is a patch: a small list of operations that says <em>remove this key, replace that value</em>.</p>
+
+    <p>JSON already has three RFCs written for exactly that job. <code>web-frontend/json-patch-kit</code>, the newest module in my <a href="https://github.com/krishsharma-code/daily-dev-workspace">daily-dev-workspace</a> repository, implements all three in a 701-line dependency-free ES module that runs unchanged in the browser and in Node.</p>
+
+    <h2>The problem: a patch format is easy to read and hard to apply</h2>
+
+    <p>Applying a patch looks like a <code>for</code> loop until the first awkward case. A path like <code>/tags/0</code> is not a string key, it is an array index. A key that genuinely contains a slash has to be escaped as <code>~1</code>, and a key containing a tilde as <code>~0</code>. A <code>move</code> is a remove followed by an add, so the index you write is interpreted twice. A <code>test</code> operation can fail, and when it does, operation 5 of 7 has already run &mdash; so what happened to your document?</p>
+
+    <p>That last one is the bug worth caring about. Half-applied state is the failure mode that makes people distrust patching and go back to posting whole documents. The kit&rsquo;s answer is that <code>applyPatch</code> clones before it edits, so a patch that fails halfway leaves your original untouched.</p>
+
+    <h2>How it works: three RFCs, one small surface</h2>
+
+    <p>The module is organised around the RFCs rather than around a widget. <strong>RFC 6901</strong> is JSON Pointer: <code>parsePointer</code> turns <code>"/items/1/name"</code> into tokens, <code>formatPointer</code> goes back and escapes correctly, and <code>getPointer</code> / <code>hasPointer</code> read a value or report whether a pointer addresses anything. <strong>RFC 6902</strong> is JSON Patch, the ordered list of <code>add</code>, <code>remove</code>, <code>replace</code>, <code>move</code>, <code>copy</code> and <code>test</code> operations. <strong>RFC 7396</strong> is JSON Merge Patch, the document-shaped format where <code>null</code> deletes a member.</p>
+
+    <p>The heart of it is eight lines:</p>
+
+    <pre><code>export function applyPatch(document, patch, options = {}) {
+  if (!Array.isArray(patch)) {
+    throw new TypeError("patch must be an array of operations");
+  }
+  let result = options.mutate === true ? document : cloneJson(document);
+  for (let i = 0; i < patch.length; i++) {
+    result = applyOperation(result, patch[i], i);
+  }
+  return result;
+}</code></pre>
+
+    <p>That is the whole atomicity story. Because <code>result</code> starts as a deep clone and every operation returns a new document, an error thrown by operation <em>i</em> unwinds nothing: the caller&rsquo;s object was never touched. The <code>mutate: true</code> option exists for callers who have measured the clone and want the speed instead, and the README is explicit that it trades the guarantee away.</p>
+
+    <p>Errors are indexed so a UI can point at the offending line. <code>PatchError</code> carries a <code>code</code> (<code>invalid_operation</code>, <code>missing_target</code>, <code>invalid_index</code>, <code>type_mismatch</code>, <code>test_failed</code>), the <code>operation</code> index and the <code>pointer</code> it was about. Malformed pointers throw <code>SyntaxError</code>, non-string pointers <code>TypeError</code>.</p>
+
+    <p>The other half is diffing. <code>generatePatch(before, after)</code> produces the RFC 6902 patch that turns one document into the other. Arrays are the interesting part: elements are anchored by a longest-common-subsequence match on deep equality, and whatever sits between two anchors is paired positionally. Editing one field of one object in a list of 200 objects therefore produces one <code>add</code> at <code>/137/touched</code>, not 200 rewrites.</p>
+
+    <h2>What&rsquo;s new in this release</h2>
+
+    <p>The commit is <code>3879374</code>, merged as pull request #81: <em>feat(web-frontend): add json-patch-kit for JSON Pointer, JSON Patch and Merge Patch</em>. There is no CHANGELOG in this repository, so the commit message and the module README are the record. It ships:</p>
+
+    <ul>
+      <li><strong>Pointer helpers.</strong> <code>parsePointer</code>, <code>formatPointer</code>, <code>getPointer</code> and <code>hasPointer</code>, with <code>~0</code> and <code>~1</code> escaping handled in both directions.</li>
+      <li><strong>Full RFC 6902 application.</strong> All six operations, sequential and atomic, with the root addressable via <code>path: ""</code> and <code>add</code> at <code>/list/-</code> appending to an array.</li>
+      <li><strong>Validation without applying.</strong> <code>validatePatch(patch)</code> checks structure and throws on the first problem.</li>
+      <li><strong>Readable diffs.</strong> <code>generatePatch</code> emits only <code>add</code>, <code>remove</code> and <code>replace</code>, and every generated patch is valid input for <code>validatePatch</code> and <code>applyPatch</code>.</li>
+      <li><strong>Merge Patch.</strong> <code>applyMergePatch</code> and <code>generateMergePatch</code>, with the format&rsquo;s own limitation documented rather than hidden: a merge patch cannot create a member whose value is <code>null</code>.</li>
+      <li><strong>50 tests and a playground.</strong> A <code>node:test</code> suite that walks the RFC 6902 and RFC 7396 appendix examples plus a seeded property test that diffs and re-applies 2000 random document pairs, and an <code>index.html</code> where you can edit before, after and the patch itself.</li>
+    </ul>
+
+
+    <figure>
+      <img src="/assets/img/json-patch-kit-json-pointer-rfc6902-merge-patch-js-tests.png" width="676" height="410" loading="lazy"
+           alt="Terminal showing the tail of node --test in web-frontend/json-patch-kit: subtests ok 47 for generateMergePatch equal non-objects, ok 48 for the null limitation, ok 49 for generatePatch round-tripping random documents (seeded) and ok 50 for deepEqual following JSON semantics, followed by the summary lines 1..50, tests 50, suites 0, pass 50, fail 0, cancelled 0, skipped 0, todo 0 and duration_ms 228.98723.">
+      <figcaption>Real output of <code>node --test</code> in <code>web-frontend/json-patch-kit</code> &mdash; 50 passed, 0 failed.</figcaption>
+    </figure>
+
+    <h2>Where it stops, honestly</h2>
+
+    <p>It is a JSON data library and nothing more: documents are plain JSON values, objects are compared by own enumerable keys, key order is not significant and array order is. It is not a query language, and it does not do JSON Schema validation. The package is marked <code>private</code> in its <code>package.json</code>, so there is nothing to install from npm today &mdash; you copy the folder.</p>
+
+    <p>Next steps, none of which exist in the repository yet:</p>
+
+    <ul>
+      <li>A published package with type definitions, so editors can check a patch before it is sent.</li>
+      <li>A <code>test</code>-generating diff, so a generated patch can be applied conditionally.</li>
+      <li>A CLI that diffs two JSON files and exits non-zero when a patch would fail.</li>
+      <li>Wiring the playground to <code>localStorage</code> so a half-written patch survives a refresh.</li>
+    </ul>
+
+    <h2>Conclusion</h2>
+
+    <p>Patches are one of the few places where the standard is genuinely better than the obvious alternative: a 200-byte operation list is easier to log, easier to authorise and easier to replay than a 40 KB overwrite. The only reason people avoid them is that applying one correctly has a dozen sharp edges, and those edges belong in a library you can test, not in every client.</p>
+
+    <p>The code is open: <a href="https://github.com/krishsharma-code/daily-dev-workspace/tree/main/web-frontend/json-patch-kit">daily-dev-workspace/web-frontend/json-patch-kit</a>. Clone it, open <code>index.html</code> to generate a patch by hand, and run <code>node --test</code> to watch the 50 cases pass with nothing installed. If you find a document pair that diffs badly, open an issue. More of my work is on <a href="https://github.com/krishsharma-code">GitHub</a>, on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+
+    <hr>
+
+    <p class="bio">Written by Krish Sharma (krishsharma-code) &mdash; Open-Source Contributor. Explore my code on <a href="https://github.com/krishsharma-code">GitHub</a>, connect with me on <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>, and view my full portfolio on <a href="https://about.me/krishsharma-code">About.me</a>.</p>
+  </article>
+
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/">&larr; All posts</a>
+    <a href="https://github.com/krishsharma-code">GitHub</a>
+    <a href="https://www.linkedin.com/in/krish-sharma07">LinkedIn</a>
+    <a href="https://about.me/krishsharma-code">About.me</a>
+    <span class="license">&copy; 2027 Krish Sharma &middot; Code <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE">MIT</a> &middot; Articles <a href="https://github.com/krishsharma-code/krishsharma-code.github.io/blob/main/LICENSE-CONTENT">CC BY 4.0</a></span>
+  </div>
+</footer>
+
+</body>
+</html>
